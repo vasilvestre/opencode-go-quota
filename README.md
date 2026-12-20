@@ -63,13 +63,38 @@ Scènes de prévisualisation : `loaded`, `error`, `critical`, `settings`, `light
 
 ## Build Windows
 
-Le crate se compile avec la chaîne MSVC. Rust doit être installé côté Windows (`rustup`, profil minimal) et les Visual Studio C++ Build Tools présents.
+### En CI (GitHub Actions)
+
+Le dépôt `vasilvestre/opencode-go-quota` construit l'exe à chaque push sur `main` (`.github/workflows/windows.yml`, runner `windows-latest`, MSVC). L'artefact `opencode-go-quota-windows-x64` contient un zip avec `opencode-go-quota.exe` et ce README.
+
+```bash
+gh run list --limit 3
+gh run download -n opencode-go-quota-windows-x64
+```
+
+Un tag `v*` pousse le zip dans une release GitHub.
+
+Le build release est en sous-système Windows GUI : lancer l'exe depuis l'Explorateur ou au démarrage n'ouvre aucune console. Les options `--check`, `--probe` et `--set-login` n'affichent leur sortie que si la sortie standard est redirigée (par exemple `opencode-go-quota.exe --check > out.txt`) ou depuis une console attachée.
+
+### En local
 
 ```bash
 ~/projects/opencode-go-quota/scripts/build-windows.sh
 ```
 
 Le script copie les sources dans `C:\Users\<toi>\projects\opencode-go-quota` puis lance `cargo build --release`. L'exécutable sort dans `target\release\opencode-go-quota.exe`.
+
+### Installer pour de bon
+
+L'exe vit dans `%LOCALAPPDATA%\Programs\OpenCodeGoQuota\opencode-go-quota.exe`. Pour remplacer l'exe installé et relancer :
+
+```powershell
+Get-Process opencode-go-quota -ErrorAction SilentlyContinue | Stop-Process -Force
+Copy-Item target\release\opencode-go-quota.exe "$env:LOCALAPPDATA\Programs\OpenCodeGoQuota\opencode-go-quota.exe" -Force
+Start-Process "$env:LOCALAPPDATA\Programs\OpenCodeGoQuota\opencode-go-quota.exe"
+```
+
+Le démarrage avec Windows est confié à l'entrée `Run` de `dev.vasilvestre.opencode-go-quota` (interrupteur « Lancer au démarrage » ou `--set-login on`).
 
 Next:
 
