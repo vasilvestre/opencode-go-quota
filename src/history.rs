@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use chrono::Utc;
 use serde::{Deserialize, Serialize};
 
+use crate::i18n::Language;
+
 pub const RETENTION_MS: i64 = 14 * 24 * 60 * 60 * 1000;
 pub const RANGE_24H_MS: i64 = 24 * 60 * 60 * 1000;
 pub const RANGE_7D_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -76,6 +78,8 @@ pub struct Settings {
     pub taskbar_widget: bool,
     /// Horizontal offset of the taskbar widget from the left edge of its display, in points.
     pub widget_offset_x: i32,
+    /// Interface language: auto (system), French or English.
+    pub language: Language,
 }
 
 impl Default for Settings {
@@ -96,6 +100,7 @@ impl Default for Settings {
             tray_monthly: true,
             taskbar_widget: true,
             widget_offset_x: 12,
+            language: Language::Auto,
         }
     }
 }

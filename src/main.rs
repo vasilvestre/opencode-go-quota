@@ -7,6 +7,7 @@
 mod api;
 mod creds;
 mod history;
+mod i18n;
 mod icon;
 mod taskbar;
 mod view;
@@ -27,6 +28,7 @@ use rune_notify::{Identity, Notification};
 
 use api::{Meter, Usage};
 use history::{AlignX, AlignY, AlertMark, AlertState, History, Sample, Settings, ThemeMode};
+use i18n::{Lang, t, window_badge};
 use icon::{Severity, Window};
 
 const APP_ID: &str = "dev.vasilvestre.opencode-go-quota";
@@ -51,6 +53,8 @@ static WIDGET_DARK: AtomicBool = AtomicBool::new(false);
 pub struct DisplayInfo {
     pub key: String,
     pub label: String,
+    /// Number in the system display name ("\\.\DISPLAY2" -> "2"), when it has one.
+    pub number: Option<String>,
     pub primary: bool,
     pub pos_x: f64,
     pub pos_y: f64,
@@ -92,9 +96,11 @@ impl DisplayInfo {
         } else {
             format!("Écran {}", index + 1)
         };
+        let number = if digits.is_empty() { None } else { Some(digits) };
         DisplayInfo {
             key,
             label,
+            number,
             primary: d.primary,
             pos_x: d.position.0 as f64,
             pos_y: d.position.1 as f64,
@@ -178,9 +184,9 @@ fn scene_loaded(s: &mut State) {
 
 fn fake_displays() -> Vec<DisplayInfo> {
     vec![
-        DisplayInfo { key: r"\\.\DISPLAY1".into(), label: "Principal".into(), primary: true, pos_x: 0.0, pos_y: 0.0, size_w: 1920.0, size_h: 1080.0, work_x: 0.0, work_y: 0.0, work_w: 1920.0, work_h: 1032.0, scale: 1.0, native: None },
-        DisplayInfo { key: r"\\.\DISPLAY2".into(), label: "Écran 2".into(), primary: false, pos_x: 1920.0, pos_y: 0.0, size_w: 2560.0, size_h: 1440.0, work_x: 1920.0, work_y: 0.0, work_w: 2560.0, work_h: 1392.0, scale: 1.25, native: None },
-        DisplayInfo { key: r"\\.\DISPLAY3".into(), label: "Écran 3".into(), primary: false, pos_x: -1600.0, pos_y: 0.0, size_w: 1600.0, size_h: 900.0, work_x: -1600.0, work_y: 0.0, work_w: 1600.0, work_h: 840.0, scale: 1.0, native: None },
+        DisplayInfo { key: r"\\.\DISPLAY1".into(), label: "Principal".into(), number: None, primary: true, pos_x: 0.0, pos_y: 0.0, size_w: 1920.0, size_h: 1080.0, work_x: 0.0, work_y: 0.0, work_w: 1920.0, work_h: 1032.0, scale: 1.0, native: None },
+        DisplayInfo { key: r"\\.\DISPLAY2".into(), label: "Écran 2".into(), number: Some("2".into()), primary: false, pos_x: 1920.0, pos_y: 0.0, size_w: 2560.0, size_h: 1440.0, work_x: 1920.0, work_y: 0.0, work_w: 2560.0, work_h: 1392.0, scale: 1.25, native: None },
+        DisplayInfo { key: r"\\.\DISPLAY3".into(), label: "Écran 3".into(), number: Some("3".into()), primary: false, pos_x: -1600.0, pos_y: 0.0, size_w: 1600.0, size_h: 900.0, work_x: -1600.0, work_y: 0.0, work_w: 1600.0, work_h: 840.0, scale: 1.0, native: None },
     ]
 }
 
@@ -197,6 +203,16 @@ fn scene_light_glass(s: &mut State) {
     s.settings.opacity = 80;
     s.settings.align_x = AlignX::Start;
     s.settings.align_y = AlignY::Center;
+}
+
+fn scene_english(s: &mut State) {
+    scene_loaded(s);
+    s.settings.language = i18n::Language::En;
+}
+
+fn scene_settings_english(s: &mut State) {
+    scene_settings(s);
+    s.settings.language = i18n::Language::En;
 }
 
 fn scene_error(s: &mut State) {
@@ -218,6 +234,8 @@ const SCENES: &[(&str, fn(&mut State))] = &[
     ("critical", scene_critical),
     ("settings", scene_settings),
     ("light80", scene_light_glass),
+    ("en", scene_english),
+    ("settings-en", scene_settings_english),
 ];
 
 fn init() -> State {
@@ -265,6 +283,22 @@ fn log_error(message: &str) {
     }
 }
 
+fn state_lang(s: &State) -> Lang {
+    i18n::resolve(s.settings.language)
+}
+
+/// Localized name of a display: "Principal" / "Primary", "Écran 2" / "Display 2".
+pub fn display_label(d: &DisplayInfo, lang: Lang) -> String {
+    if d.primary {
+        return t(lang, "Principal", "Primary").to_string();
+    }
+    match &d.number {
+        Some(number) if lang == Lang::En => format!("Display {number}"),
+        Some(number) => format!("Écran {number}"),
+        None => format!("{} {}", t(lang, "Écran", "Display"), 2),
+    }
+}
+
 fn now_ms() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -278,61 +312,81 @@ fn build_menu(
     settings: &Settings,
     displays: &[DisplayInfo],
     login: Option<rune::LoginItemStatus>,
+    lang: Lang,
 ) -> Vec<TrayItem> {
     let mut items: Vec<TrayItem> = Vec::new();
     match usage {
         Some(usage) => {
             for (label, meter) in [
-                ("Fenêtre 5 h", &usage.rolling),
-                ("Semaine", &usage.weekly),
-                ("Mois", &usage.monthly),
+                (t(lang, "Fenêtre 5 h", "5-hour window"), &usage.rolling),
+                (t(lang, "Semaine", "Week"), &usage.weekly),
+                (t(lang, "Mois", "Month"), &usage.monthly),
             ] {
                 let used = if meter.rate_limited() { 100 } else { meter.used() };
                 let state = if meter.rate_limited() {
-                    "limite atteinte".to_string()
-                } else {
+                    t(lang, "limite atteinte", "limit reached").to_string()
+                } else if lang == Lang::Fr {
                     format!("reste {} %", 100u8.saturating_sub(used))
+                } else {
+                    format!("{} % left", 100u8.saturating_sub(used))
                 };
                 let reset = meter
                     .resets_at()
-                    .map(|at| format!(" · réinit. dans {}", view::until_text(at)))
+                    .map(|at| {
+                        format!(
+                            " · {} {}",
+                            t(lang, "réinit. dans", "resets in"),
+                            view::until_text(at, lang)
+                        )
+                    })
                     .unwrap_or_default();
                 items.push(TrayItem::action("open", format!("{label} : {state}{reset}")));
             }
         }
-        None => items.push(TrayItem::action("open", "Aucune donnée pour l'instant").enabled(false)),
+        None => items.push(
+            TrayItem::action("open", t(lang, "Aucune donnée pour l'instant", "No data yet"))
+                .enabled(false),
+        ),
     }
     items.push(TrayItem::Separator);
-    items.push(TrayItem::action("open", "Ouvrir le panneau"));
-    items.push(TrayItem::action("refresh", "Actualiser"));
+    items.push(TrayItem::action("open", t(lang, "Ouvrir le panneau", "Open panel")));
+    items.push(TrayItem::action("refresh", t(lang, "Actualiser", "Refresh")));
     items.push(TrayItem::Separator);
     items.push(TrayItem::submenu(
-        "Widget sur la barre des tâches",
+        t(lang, "Widget sur la barre des tâches", "Taskbar widget"),
         vec![
-            TrayItem::check("widget", "Afficher le widget", settings.taskbar_widget),
+            TrayItem::check("widget", t(lang, "Afficher le widget", "Show widget"), settings.taskbar_widget),
             TrayItem::Separator,
-            TrayItem::action("widget:left", "Déplacer à gauche"),
-            TrayItem::action("widget:right", "Déplacer à droite"),
-            TrayItem::action("widget:reset", "Position par défaut"),
+            TrayItem::action("widget:left", t(lang, "Déplacer à gauche", "Move left")),
+            TrayItem::action("widget:right", t(lang, "Déplacer à droite", "Move right")),
+            TrayItem::action("widget:reset", t(lang, "Position par défaut", "Reset position")),
         ],
     ));
-    items.push(TrayItem::check("alerts", "Alertes Windows", settings.alerts_enabled));
+    items.push(TrayItem::check(
+        "alerts",
+        t(lang, "Alertes Windows", "Windows alerts"),
+        settings.alerts_enabled,
+    ));
     items.push(TrayItem::check(
         "login",
-        "Lancer au démarrage",
+        t(lang, "Lancer au démarrage", "Launch at login"),
         login.is_some_and(|status| status.is_enabled()),
     ));
     items.push(TrayItem::Separator);
     items.push(TrayItem::submenu(
-        "Thème",
+        t(lang, "Thème", "Theme"),
         vec![
-            TrayItem::check("theme:system", "Système", settings.theme == ThemeMode::System),
-            TrayItem::check("theme:light", "Clair", settings.theme == ThemeMode::Light),
-            TrayItem::check("theme:dark", "Sombre", settings.theme == ThemeMode::Dark),
+            TrayItem::check(
+                "theme:system",
+                t(lang, "Système", "System"),
+                settings.theme == ThemeMode::System,
+            ),
+            TrayItem::check("theme:light", t(lang, "Clair", "Light"), settings.theme == ThemeMode::Light),
+            TrayItem::check("theme:dark", t(lang, "Sombre", "Dark"), settings.theme == ThemeMode::Dark),
         ],
     ));
     items.push(TrayItem::submenu(
-        "Opacité",
+        t(lang, "Opacité", "Opacity"),
         vec![
             TrayItem::check("opacity:100", "100 %", settings.opacity >= 100),
             TrayItem::check("opacity:90", "90 %", settings.opacity == 90),
@@ -342,11 +396,11 @@ fn build_menu(
     ));
     let tray_flags = settings.tray_flags();
     items.push(TrayItem::submenu(
-        "Fenêtres affichées",
+        t(lang, "Fenêtres affichées", "Shown windows"),
         vec![
-            TrayItem::check("tray:rolling", "Fenêtre 5 h", tray_flags[0]),
-            TrayItem::check("tray:weekly", "Semaine", tray_flags[1]),
-            TrayItem::check("tray:monthly", "Mois", tray_flags[2]),
+            TrayItem::check("tray:rolling", t(lang, "Fenêtre 5 h", "5-hour window"), tray_flags[0]),
+            TrayItem::check("tray:weekly", t(lang, "Semaine", "Week"), tray_flags[1]),
+            TrayItem::check("tray:monthly", t(lang, "Mois", "Month"), tray_flags[2]),
         ],
     ));
     items.push(TrayItem::submenu(
@@ -355,17 +409,17 @@ fn build_menu(
             TrayItem::submenu(
                 "Horizontal",
                 vec![
-                    TrayItem::check("align-x:start", "Gauche", settings.align_x == AlignX::Start),
+                    TrayItem::check("align-x:start", t(lang, "Gauche", "Left"), settings.align_x == AlignX::Start),
                     TrayItem::check("align-x:center", "Centre", settings.align_x == AlignX::Center),
-                    TrayItem::check("align-x:end", "Droite", settings.align_x == AlignX::End),
+                    TrayItem::check("align-x:end", t(lang, "Droite", "Right"), settings.align_x == AlignX::End),
                 ],
             ),
             TrayItem::submenu(
-                "Vertical",
+                t(lang, "Vertical", "Vertical"),
                 vec![
-                    TrayItem::check("align-y:top", "Haut", settings.align_y == AlignY::Top),
+                    TrayItem::check("align-y:top", t(lang, "Haut", "Top"), settings.align_y == AlignY::Top),
                     TrayItem::check("align-y:center", "Centre", settings.align_y == AlignY::Center),
-                    TrayItem::check("align-y:bottom", "Bas", settings.align_y == AlignY::Bottom),
+                    TrayItem::check("align-y:bottom", t(lang, "Bas", "Bottom"), settings.align_y == AlignY::Bottom),
                 ],
             ),
         ],
@@ -379,30 +433,36 @@ fn build_menu(
         .or_else(|| displays.first().map(|d| d.key.clone()));
     let mut screen_items: Vec<TrayItem> = Vec::new();
     if displays.is_empty() {
-        screen_items.push(TrayItem::action("noop", "Aucun écran détecté").enabled(false));
+        screen_items.push(
+            TrayItem::action("noop", t(lang, "Aucun écran détecté", "No display detected")).enabled(false),
+        );
     } else {
         for display in displays {
             screen_items.push(TrayItem::check(
                 format!("screen:{}", display.key),
-                display.label.clone(),
+                display_label(display, lang),
                 selected.as_deref() == Some(display.key.as_str()),
             ));
         }
     }
-    items.push(TrayItem::submenu("Écran (panneau + widget)", screen_items));
+    items.push(TrayItem::submenu(
+        t(lang, "Écran (panneau + widget)", "Screen (panel + widget)"),
+        screen_items,
+    ));
     items.push(TrayItem::Separator);
     items.push(
         TrayItem::action("noop", format!("Version {}", env!("CARGO_PKG_VERSION"))).enabled(false),
     );
     items.push(TrayItem::Separator);
-    items.push(TrayItem::action("quit", "Quitter"));
+    items.push(TrayItem::action("quit", t(lang, "Quitter", "Quit")));
     items
 }
 
 /// Rebuilds the tray menu from the current state (after a fetch, a setting change or a display
 /// change) so checkmarks and the quota lines stay current.
 pub fn sync_menu(s: &mut State) {
-    let menu = build_menu(s.usage.as_ref(), &s.settings, &s.displays, s.launch_at_login);
+    let lang = state_lang(s);
+    let menu = build_menu(s.usage.as_ref(), &s.settings, &s.displays, s.launch_at_login, lang);
     if let Some(slot) = &s.tray
         && let Ok(guard) = slot.lock()
         && let Some(tray) = guard.as_ref()
@@ -417,8 +477,9 @@ pub fn sync_menu(s: &mut State) {
                 s.settings.warn_at,
                 s.settings.critical_at,
                 s.settings.tray_flags(),
+                lang,
             ));
-            tray.set_tooltip(icon::tooltip(usage));
+            tray.set_tooltip(icon::tooltip(usage, lang));
         }
         tray.set_menu(menu);
     }
@@ -708,9 +769,11 @@ fn install_tray(handle: &AppHandle<State>, tray_slot: &Arc<Mutex<Option<Tray>>>,
     let app_for_cb = handle.clone();
     let slot_for_cb = tray_slot.clone();
     let refresh_for_cb = refresh.clone();
-    let initial_menu = build_menu(None, &history::load_settings(), &[], None);
+    let initial_settings = history::load_settings();
+    let initial_lang = i18n::resolve(initial_settings.language);
+    let initial_menu = build_menu(None, &initial_settings, &[], None, initial_lang);
     let spec = TraySpec::new(APP_ID, "OpenCode Go", icon::idle_icon())
-        .tooltip("OpenCode Go — chargement…")
+        .tooltip(format!("OpenCode Go — {}", t(initial_lang, "chargement…", "loading…")))
         .menu(initial_menu);
     match Tray::new(spec, move |event| match event {
         TrayEvent::Activate { token } => {
@@ -866,8 +929,9 @@ pub fn widget_origin(d: &DisplayInfo, offset_x: f32) -> (f32, f32) {
 
 fn build_widget_state(s: &State, taskbar_dark: bool) -> widget::WidgetState {
     let flags = s.settings.tray_flags();
+    let lang = state_lang(s);
     let mut entries = Vec::new();
-    let mut placeholder = None;
+    let mut placeholder: Option<&'static str> = None;
     match &s.usage {
         Some(usage) if s.error.is_none() => {
             let meters = [
@@ -886,18 +950,27 @@ fn build_widget_state(s: &State, taskbar_dark: bool) -> widget::WidgetState {
                     s.settings.warn_at,
                     s.settings.critical_at,
                 );
-                entries.push(widget::Entry { badge: window.badge(), percent: used, severity });
+                entries.push(widget::Entry {
+                    badge: window_badge(lang, *window),
+                    percent: used,
+                    severity,
+                });
             }
         }
-        _ if s.error.is_some() => placeholder = Some("indisponible".to_string()),
-        _ => placeholder = Some("chargement…".to_string()),
+        _ if s.error.is_some() => placeholder = Some("indisponible"),
+        _ => placeholder = Some("chargement…"),
     }
+    let lang = state_lang(s);
     let on_open: Option<widget::OpenFn> = s.app_handle.clone().map(|handle| {
         Arc::new(move || {
             handle.update(|s: &mut State, _: &mut Tx| open_panel_from_widget(s));
         }) as widget::OpenFn
     });
-    widget::WidgetState { entries, placeholder, taskbar_dark, on_open }
+    let placeholder = placeholder.map(|key| match key {
+        "indisponible" => t(lang, "indisponible", "unavailable").to_string(),
+        _ => t(lang, "chargement…", "loading…").to_string(),
+    });
+    widget::WidgetState { entries, placeholder, taskbar_dark, on_open, lang }
 }
 
 /// Moves, updates and shows/hides the taskbar widget from the current state.
@@ -1086,12 +1159,23 @@ pub fn open_panel_from_widget(s: &mut State) {
     }
 }
 
-fn update_tray(tray_slot: &Arc<Mutex<Option<Tray>>>, usage: &Usage, settings: &Settings) {
+fn update_tray(
+    tray_slot: &Arc<Mutex<Option<Tray>>>,
+    usage: &Usage,
+    settings: &Settings,
+    lang: Lang,
+) {
     if let Ok(guard) = tray_slot.lock()
         && let Some(tray) = guard.as_ref()
     {
-        let _ = tray.set_icon(icon::tray_icon(usage, settings.warn_at, settings.critical_at, settings.tray_flags()));
-        tray.set_tooltip(icon::tooltip(usage));
+        let _ = tray.set_icon(icon::tray_icon(
+            usage,
+            settings.warn_at,
+            settings.critical_at,
+            settings.tray_flags(),
+            lang,
+        ));
+        tray.set_tooltip(icon::tooltip(usage, lang));
     }
 }
 
@@ -1118,6 +1202,7 @@ fn spawn_worker(handle: AppHandle<State>, tray_slot: Arc<Mutex<Option<Tray>>>, r
 
         loop {
             let settings = history::load_settings();
+            let lang = i18n::resolve(settings.language);
             let mut usage_out: Option<Usage> = None;
             let mut error_out: Option<String> = None;
             let mut source_out: Option<String> = None;
@@ -1125,24 +1210,29 @@ fn spawn_worker(handle: AppHandle<State>, tray_slot: Arc<Mutex<Option<Tray>>>, r
             match creds::find_key() {
                 None => {
                     error_out = Some(
-                        "Clé OpenCode Go introuvable. Connectez OpenCode (/connect) une première fois.".into(),
+                        t(
+                            lang,
+                            "Clé OpenCode Go introuvable. Connectez OpenCode (/connect) une première fois.",
+                            "OpenCode Go key not found. Connect OpenCode (/connect) once.",
+                        )
+                        .into(),
                     );
                 }
                 Some(found) => {
                     source_out = Some(found.source.clone());
-                    match api::fetch(&found.key) {
+                    match api::fetch(&found.key, lang) {
                         Ok(usage) => {
                             history.push(usage.rolling.used(), usage.weekly.used(), usage.monthly.used());
                             history::save_history(&history);
                             if settings.alerts_enabled {
-                                let notes = plan_notifications(&usage, &settings, &mut alerts);
+                                let notes = plan_notifications(&usage, &settings, &mut alerts, lang);
                                 history::save_alert_state(&alerts);
                                 for (id, title, body) in notes {
                                     let note = Notification::new(id, title).body(body).sound(true);
                                     rune_notify::post(&note);
                                 }
                             }
-                            update_tray(&tray_slot, &usage, &settings);
+                            update_tray(&tray_slot, &usage, &settings, lang);
                             usage_out = Some(usage);
                         }
                         Err(err) => {
@@ -1204,11 +1294,16 @@ fn spawn_worker(handle: AppHandle<State>, tray_slot: Arc<Mutex<Option<Tray>>>, r
 }
 
 /// Returns (notification id, title, body) for every threshold newly crossed.
-fn plan_notifications(usage: &Usage, settings: &Settings, alerts: &mut AlertState) -> Vec<(String, String, String)> {
+fn plan_notifications(
+    usage: &Usage,
+    settings: &Settings,
+    alerts: &mut AlertState,
+    lang: Lang,
+) -> Vec<(String, String, String)> {
     let meters: [(&str, &str, &Meter); 3] = [
-        ("rolling", "5 h", &usage.rolling),
-        ("weekly", "semaine", &usage.weekly),
-        ("monthly", "mois", &usage.monthly),
+        ("rolling", t(lang, "5 h", "5 h"), &usage.rolling),
+        ("weekly", t(lang, "semaine", "week"), &usage.weekly),
+        ("monthly", t(lang, "mois", "month"), &usage.monthly),
     ];
     let mut out = Vec::new();
     for (key, label, meter) in meters {
@@ -1234,15 +1329,32 @@ fn plan_notifications(usage: &Usage, settings: &Settings, alerts: &mut AlertStat
         }
         alerts.meters.insert(key.to_string(), AlertMark { resets_at, level });
         let title = if level >= settings.critical_at {
-            format!("OpenCode Go : quota {label} presque épuisé")
-        } else {
+            if lang == Lang::Fr {
+                format!("OpenCode Go : quota {label} presque épuisé")
+            } else {
+                format!("OpenCode Go: {label} quota almost used up")
+            }
+        } else if lang == Lang::Fr {
             format!("OpenCode Go : quota {label} à {used} %")
+        } else {
+            format!("OpenCode Go: {label} quota at {used} %")
         };
         let reset = meter
             .resets_at()
-            .map(|at| format!("Réinitialisation dans {}.", view::until_text(at)))
+            .map(|at| {
+                if lang == Lang::Fr {
+                    format!("Réinitialisation dans {}.", view::until_text(at, lang))
+                } else {
+                    format!("Resets in {}.", view::until_text(at, lang))
+                }
+            })
             .unwrap_or_default();
-        let body = format!("{used} % du quota utilisé. {reset}").trim().to_string();
+        let body = if lang == Lang::Fr {
+            format!("{used} % du quota utilisé. {reset}")
+        } else {
+            format!("{used} % of the quota used. {reset}")
+        };
+        let body = body.trim().to_string();
         out.push((format!("opencode-go-{key}"), title, body));
     }
     out
@@ -1260,21 +1372,47 @@ fn set_login_cli(on: bool) {
 }
 
 fn check_cli() {
+    let lang = i18n::resolve(history::load_settings().language);
     match creds::find_key() {
         None => {
-            println!("Aucune clé OpenCode Go trouvée (opencode.db ou auth.json).");
+            println!(
+                "{}",
+                t(
+                    lang,
+                    "Aucune clé OpenCode Go trouvée (opencode.db ou auth.json).",
+                    "No OpenCode Go key found (opencode.db or auth.json)."
+                )
+            );
             std::process::exit(1);
         }
         Some(found) => {
-            println!("Clé trouvée : {}", found.source);
-            match api::fetch(&found.key) {
+            println!("{}: {}", t(lang, "Clé trouvée", "Key found"), found.source);
+            match api::fetch(&found.key, lang) {
                 Ok(usage) => {
-                    println!("5 h     : {:>3} % utilisé ({})", usage.rolling.used(), show_reset(&usage.rolling));
-                    println!("Semaine : {:>3} % utilisé ({})", usage.weekly.used(), show_reset(&usage.weekly));
-                    println!("Mois    : {:>3} % utilisé ({})", usage.monthly.used(), show_reset(&usage.monthly));
+                    println!(
+                        "{:<10}: {:>3} % {} ({})",
+                        t(lang, "5 h", "5 h"),
+                        usage.rolling.used(),
+                        t(lang, "utilisé", "used"),
+                        show_reset(&usage.rolling, lang)
+                    );
+                    println!(
+                        "{:<10}: {:>3} % {} ({})",
+                        t(lang, "Semaine", "Week"),
+                        usage.weekly.used(),
+                        t(lang, "utilisé", "used"),
+                        show_reset(&usage.weekly, lang)
+                    );
+                    println!(
+                        "{:<10}: {:>3} % {} ({})",
+                        t(lang, "Mois", "Month"),
+                        usage.monthly.used(),
+                        t(lang, "utilisé", "used"),
+                        show_reset(&usage.monthly, lang)
+                    );
                 }
                 Err(err) => {
-                    println!("Erreur API : {err}");
+                    println!("{}: {err}", t(lang, "Erreur API", "API error"));
                     std::process::exit(1);
                 }
             }
@@ -1282,9 +1420,13 @@ fn check_cli() {
     }
 }
 
-fn show_reset(meter: &Meter) -> String {
+fn show_reset(meter: &Meter, lang: Lang) -> String {
     match meter.resets_at() {
-        Some(at) => format!("reset dans {}", view::until_text(at)),
+        Some(at) => format!(
+            "{} {}",
+            t(lang, "reset dans", "resets in"),
+            view::until_text(at, lang)
+        ),
         None => meter.resets_at.clone(),
     }
 }
@@ -1292,6 +1434,7 @@ fn show_reset(meter: &Meter) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::i18n::Language;
     use crate::icon::Severity;
     use rune::{Env, Runtime};
 
@@ -1391,6 +1534,7 @@ mod tests {
             "screen-0", "screen-1", "screen-2", "settings-back",
             "tray-rolling-toggle", "tray-weekly-toggle", "tray-monthly-toggle",
             "taskbar-widget-toggle", "widget-offset-left", "widget-offset-right",
+            "language-0", "language-1", "language-2",
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
@@ -1407,9 +1551,11 @@ mod tests {
             screen: Some(r"\\.\DISPLAY2".into()),
             ..Settings::default()
         };
+        let settings = Settings { language: Language::En, ..settings };
         let text = serde_json::to_string(&settings).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back.theme, ThemeMode::Dark);
+        assert_eq!(back.language, Language::En);
         assert_eq!(back.opacity, 80);
         assert_eq!(back.align_x, AlignX::Center);
         assert_eq!(back.align_y, AlignY::Top);
@@ -1425,6 +1571,7 @@ mod tests {
         assert_eq!(old.screen, None);
         assert!(old.taskbar_widget);
         assert_eq!(old.widget_offset_x, 12);
+        assert_eq!(old.language, Language::Auto);
     }
 
     fn find_item<'a>(items: &'a [TrayItem], id: &str) -> Option<&'a TrayItem> {
@@ -1463,7 +1610,7 @@ mod tests {
         };
         let usage = demo_usage();
         let displays = fake_displays();
-        let menu = build_menu(Some(&usage), &settings, &displays, Some(rune::LoginItemStatus::Enabled));
+        let menu = build_menu(Some(&usage), &settings, &displays, Some(rune::LoginItemStatus::Enabled), Lang::Fr);
 
         // The three quota lines come first, then the actions.
         for (i, expected) in ["reste 69 %", "reste 42 %", "reste 37 %"].iter().enumerate() {
@@ -1519,7 +1666,7 @@ mod tests {
         };
         assert_eq!(settings.tray_flags(), [true, true, true]);
 
-        let menu = build_menu(None, &settings, &[], None);
+        let menu = build_menu(None, &settings, &[], None, Lang::Fr);
         assert!(is_checked(find_item(&menu, "tray:rolling").unwrap()));
         assert!(is_checked(find_item(&menu, "tray:weekly").unwrap()));
         assert!(is_checked(find_item(&menu, "tray:monthly").unwrap()));
@@ -1546,7 +1693,7 @@ mod tests {
     #[test]
     fn widget_shows_selected_windows_and_colors() {
         let mut s = loaded_state(Some(demo_usage()), None);
-        s.settings = Settings::default();
+        s.settings = Settings { language: Language::Fr, ..Settings::default() };
         s.error = None;
         let state = build_widget_state(&s, false);
         let badges: Vec<&str> = state.entries.iter().map(|e| e.badge).collect();
@@ -1564,7 +1711,7 @@ mod tests {
         let mut limited = demo_usage();
         limited.weekly.status = "rate-limited".into();
         let mut s2 = loaded_state(Some(limited), None);
-        s2.settings = Settings::default();
+        s2.settings = Settings { language: Language::Fr, ..Settings::default() };
         s2.error = None;
         let state = build_widget_state(&s2, false);
         let weekly = state.entries.iter().find(|e| e.badge == "S").unwrap();
@@ -1572,10 +1719,20 @@ mod tests {
         assert_eq!(weekly.severity, Severity::Critical);
 
         // Error and loading states show a placeholder instead of stale numbers.
-        let err = loaded_state(None, Some("401".into()));
+        let mut err = loaded_state(None, Some("401".into()));
+        err.settings = Settings { language: Language::Fr, ..Settings::default() };
         assert_eq!(build_widget_state(&err, false).placeholder.as_deref(), Some("indisponible"));
-        let loading = loaded_state(None, None);
+        let mut loading = loaded_state(None, None);
+        loading.settings = Settings { language: Language::Fr, ..Settings::default() };
         assert_eq!(build_widget_state(&loading, false).placeholder.as_deref(), Some("chargement…"));
+        // English follows the language setting: W badge and English placeholders.
+        loading.settings.language = Language::En;
+        assert_eq!(build_widget_state(&loading, false).placeholder.as_deref(), Some("loading…"));
+        let mut en = loaded_state(Some(demo_usage()), None);
+        en.error = None;
+        en.settings = Settings { language: Language::En, ..Settings::default() };
+        let badges: Vec<&str> = build_widget_state(&en, false).entries.iter().map(|e| e.badge).collect();
+        assert_eq!(badges, vec!["5H", "W", "M"]);
     }
 
     #[test]
@@ -1596,6 +1753,7 @@ mod tests {
         let top = DisplayInfo {
             key: "top".into(),
             label: "Top".into(),
+            number: None,
             primary: true,
             pos_x: 0.0,
             pos_y: 0.0,
@@ -1616,7 +1774,7 @@ mod tests {
 
     #[test]
     fn tray_menu_without_usage_shows_placeholder() {
-        let menu = build_menu(None, &Settings::default(), &[], None);
+        let menu = build_menu(None, &Settings::default(), &[], None, Lang::Fr);
         assert!(matches!(&menu[0], TrayItem::Action { enabled: false, label, .. } if label.contains("Aucune donnée")));
         assert!(is_checked(find_item(&menu, "alerts").unwrap()));
         assert!(!is_checked(find_item(&menu, "login").unwrap()));
@@ -1634,7 +1792,7 @@ mod tests {
         assert_eq!(s.settings.widget_offset_x, 60);
         crate::move_widget(&mut s, -1000);
         assert_eq!(s.settings.widget_offset_x, 0);
-        let menu = build_menu(Some(&demo_usage()), &s.settings, &[], None);
+        let menu = build_menu(Some(&demo_usage()), &s.settings, &[], None, Lang::Fr);
         assert!(matches!(find_item(&menu, "widget:left"), Some(TrayItem::Action { .. })));
         assert!(matches!(find_item(&menu, "widget:right"), Some(TrayItem::Action { .. })));
         assert!(matches!(find_item(&menu, "widget:reset"), Some(TrayItem::Action { .. })));
@@ -1652,10 +1810,10 @@ mod tests {
     #[test]
     fn countdown_formats_durations() {
         let now = Utc::now();
-        assert_eq!(view::until_text(now + chrono::Duration::seconds(30)), "1 min");
-        assert_eq!(view::until_text(now + chrono::Duration::seconds(3 * 3600 + 5 * 60)), "3 h 05 min");
-        assert_eq!(view::until_text(now + chrono::Duration::seconds(2 * 86_400 + 3600)), "2 j 1 h");
-        assert_eq!(view::until_text(now - chrono::Duration::seconds(10)), "maintenant");
+        assert_eq!(view::until_text(now + chrono::Duration::seconds(30), Lang::Fr), "1 min");
+        assert_eq!(view::until_text(now + chrono::Duration::seconds(3 * 3600 + 5 * 60), Lang::Fr), "3 h 05 min");
+        assert_eq!(view::until_text(now + chrono::Duration::seconds(2 * 86_400 + 3600), Lang::Fr), "2 j 1 h");
+        assert_eq!(view::until_text(now - chrono::Duration::seconds(10), Lang::Fr), "maintenant");
     }
 
     #[test]
@@ -1664,24 +1822,24 @@ mod tests {
         let mut alerts = AlertState::default();
         let mut usage = demo_usage();
         usage.rolling.percent = 50;
-        assert!(plan_notifications(&usage, &settings, &mut alerts).is_empty());
+        assert!(plan_notifications(&usage, &settings, &mut alerts, Lang::Fr).is_empty());
 
         usage.rolling.percent = 82;
-        let first = plan_notifications(&usage, &settings, &mut alerts);
+        let first = plan_notifications(&usage, &settings, &mut alerts, Lang::Fr);
         assert_eq!(first.len(), 1);
-        assert!(plan_notifications(&usage, &settings, &mut alerts).is_empty(), "no repeat");
+        assert!(plan_notifications(&usage, &settings, &mut alerts, Lang::Fr).is_empty(), "no repeat");
 
         usage.rolling.percent = 96;
-        let crit = plan_notifications(&usage, &settings, &mut alerts);
+        let crit = plan_notifications(&usage, &settings, &mut alerts, Lang::Fr);
         assert_eq!(crit.len(), 1);
         assert!(crit[0].1.contains("presque épuisé"));
 
         usage.rolling.resets_at = "2026-12-21T19:10:05.000Z".into();
         usage.rolling.percent = 82;
-        assert_eq!(plan_notifications(&usage, &settings, &mut alerts).len(), 1, "new window alerts again");
+        assert_eq!(plan_notifications(&usage, &settings, &mut alerts, Lang::Fr).len(), 1, "new window alerts again");
 
         usage.rolling.percent = 10;
-        assert!(plan_notifications(&usage, &settings, &mut alerts).is_empty());
+        assert!(plan_notifications(&usage, &settings, &mut alerts, Lang::Fr).is_empty());
         assert!(!alerts.meters.contains_key("rolling"));
     }
 

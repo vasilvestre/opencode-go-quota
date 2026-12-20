@@ -4,6 +4,7 @@
 use rune::TrayIcon;
 
 use crate::api::Usage;
+use crate::i18n::{self, Lang};
 
 /// 48 px keeps the ring and badge readable when Windows scales it to 16, 20 or 32 px.
 const SIZE: u32 = 48;
@@ -49,17 +50,6 @@ pub enum Window {
     Monthly,
 }
 
-impl Window {
-    /// Short badge drawn in the ring. One or two characters so it stays legible at 16 px.
-    pub fn badge(self) -> &'static str {
-        match self {
-            Window::Rolling => "5H",
-            Window::Weekly => "S",
-            Window::Monthly => "M",
-        }
-    }
-}
-
 /// Picks the window the tray icon shows: among the enabled ones (`show` in
 /// `[rolling, weekly, monthly]` order), the fullest, with a rate-limited window winning.
 /// Falls back to all three when nothing is enabled.
@@ -87,10 +77,11 @@ pub fn choose_window(usage: &Usage, show: [bool; 3]) -> (Window, u8, bool) {
 }
 
 /// Ring icon: a dim track, a colored arc for the chosen window's used share, and its badge.
-pub fn tray_icon(usage: &Usage, warn_at: u8, critical_at: u8, show: [bool; 3]) -> TrayIcon {
+/// The badge follows the interface language (`5H`, `S`/`W`, `M`).
+pub fn tray_icon(usage: &Usage, warn_at: u8, critical_at: u8, show: [bool; 3], lang: Lang) -> TrayIcon {
     let (window, used, rate_limited) = choose_window(usage, show);
     let severity = Severity::for_percent(used, rate_limited, warn_at, critical_at);
-    TrayIcon::rgba(SIZE, SIZE, ring_rgba(used, severity, Some(window.badge())))
+    TrayIcon::rgba(SIZE, SIZE, ring_rgba(used, severity, Some(i18n::window_badge(lang, window))))
 }
 
 /// Neutral ring without a badge, used before the first successful fetch.
@@ -180,6 +171,7 @@ fn glyph(c: char) -> Option<[&'static str; 5]> {
         '5' => Some(["111", "100", "111", "001", "111"]),
         'h' => Some(["101", "101", "111", "101", "101"]),
         'S' => Some([".11", "1..", ".1.", "..1", "11."]),
+        'W' => Some(["101", "101", "111", "111", "101"]),
         'M' => Some(["101", "111", "111", "101", "101"]),
         _ => None,
     }
@@ -225,13 +217,22 @@ fn draw_badge(out: &mut [u8], badge: &str, rgb: [u8; 3]) {
 }
 
 /// One-line tray tooltip. Windows caps tooltips at 127 characters.
-pub fn tooltip(usage: &Usage) -> String {
-    format!(
-        "OpenCode Go · 5 h {} % · semaine {} % · mois {} % utilisé",
-        usage.rolling.used(),
-        usage.weekly.used(),
-        usage.monthly.used()
-    )
+pub fn tooltip(usage: &Usage, lang: Lang) -> String {
+    if lang == Lang::Fr {
+        format!(
+            "OpenCode Go · 5 h {} % · semaine {} % · mois {} % utilisé",
+            usage.rolling.used(),
+            usage.weekly.used(),
+            usage.monthly.used()
+        )
+    } else {
+        format!(
+            "OpenCode Go · 5 h {} % · week {} % · month {} % used",
+            usage.rolling.used(),
+            usage.weekly.used(),
+            usage.monthly.used()
+        )
+    }
 }
 
 #[cfg(test)]
@@ -315,11 +316,5 @@ mod tests {
         assert_eq!(choose_window(&limited, [true, false, false]), (Window::Rolling, 31, false));
     }
 
-    #[test]
-    fn badges_use_short_labels() {
-        assert_eq!(Window::Rolling.badge(), "5H");
-        assert_eq!(Window::Weekly.badge(), "S");
-        assert_eq!(Window::Monthly.badge(), "M");
-    }
 }
 

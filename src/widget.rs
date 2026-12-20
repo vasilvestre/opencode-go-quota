@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use rune::{Color, Cx, El, TextStyle, row, text};
 
+use crate::i18n::{Lang, t};
 use crate::icon::Severity;
 
 pub const WIDGET_HEIGHT: f32 = 30.0;
@@ -27,6 +28,8 @@ pub struct WidgetState {
     pub taskbar_dark: bool,
     /// Called when the pill is clicked: opens the panel and refreshes the quota.
     pub on_open: Option<OpenFn>,
+    /// Interface language, for the click label and placeholder text.
+    pub lang: Lang,
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -64,7 +67,7 @@ pub fn view(s: &WidgetState, _cx: &mut Cx<WidgetState>) -> El {
         .gap(10.0)
         .px(4.0)
         .role("button")
-        .label("Ouvrir OpenCode Go")
+        .label(t(s.lang, "Ouvrir OpenCode Go", "Open OpenCode Go"))
         .on_press(|w: &mut WidgetState, _tx: &mut rune::Tx| {
             if let Some(open) = &w.on_open {
                 open();
@@ -126,6 +129,7 @@ mod tests {
             placeholder: None,
             taskbar_dark: false,
             on_open: None,
+            lang: Lang::Fr,
         };
         let mut rt = Runtime::new(state, view, (260.0, WIDGET_HEIGHT), Env::new(false, 1.0));
         rt.frame(0.0);
@@ -147,6 +151,7 @@ mod tests {
             on_open: Some(Arc::new(move || {
                 flag.store(true, std::sync::atomic::Ordering::Relaxed);
             })),
+            lang: Lang::Fr,
         };
         let mut rt = Runtime::new(state, view, (200.0, WIDGET_HEIGHT), Env::new(false, 1.0));
         rt.frame(0.0);
@@ -166,6 +171,7 @@ mod tests {
             placeholder: Some("indisponible".into()),
             taskbar_dark: true,
             on_open: None,
+            lang: Lang::En,
         };
         let mut rt = Runtime::new(state, view, (160.0, WIDGET_HEIGHT), Env::new(true, 1.0));
         rt.frame(0.0);

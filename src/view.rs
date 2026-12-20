@@ -6,6 +6,7 @@ use rune::{Color, Cx, El, Shape, TextStyle, canvas, col, el, row, spacer, text};
 
 use crate::api::{Meter, Usage};
 use crate::history::{AlignX, AlignY, RANGE_7D_MS, RANGE_24H_MS, Sample, ThemeMode};
+use crate::i18n::{self, Lang, Language, tr};
 use crate::icon::Severity;
 use crate::{State, history};
 
@@ -27,6 +28,7 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     };
     let base = tok::theme(dark);
     let t = apply_opacity(base, opacity_alpha(s.settings.opacity));
+    let lang = i18n::resolve(s.settings.language);
 
     let header = if s.show_settings {
         row()
@@ -36,15 +38,23 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
             .child(
                 col()
                     .gap(1.0)
-                    .child(text("Réglages").font(type_::TITLE).color(t.text))
-                    .child(text("Thème, opacité, position, écran").font(type_::LABEL).color(t.text_secondary)),
+                    .child(text(tr(lang, "Réglages", "Settings")).font(type_::TITLE).color(t.text))
+                    .child(
+                        text(tr(
+                            lang,
+                            "Thème, opacité, position, écran",
+                            "Theme, opacity, position, screen",
+                        ))
+                        .font(type_::LABEL)
+                        .color(t.text_secondary),
+                    ),
             )
             .child(
                 row()
                     .gap(6.0)
                     .child(tiny_button(
                         "settings-back",
-                        "Retour",
+                        tr(lang, "Retour", "Back"),
                         false,
                         &t,
                         dark,
@@ -65,14 +75,14 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                 col()
                     .gap(1.0)
                     .child(text("OpenCode Go").font(type_::TITLE).color(t.text))
-                    .child(text(status_line(s)).font(type_::LABEL).color(t.text_secondary)),
+                    .child(text(status_line(s, lang)).font(type_::LABEL).color(t.text_secondary)),
             )
             .child(
                 row()
                     .gap(6.0)
                     .child(tiny_button(
                         "open-settings",
-                        "Réglages",
+                        tr(lang, "Réglages", "Settings"),
                         false,
                         &t,
                         dark,
@@ -100,17 +110,21 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     let mut panel = col().w_full().h_full().padding(space::S6).gap(space::S3).fill(t.bg).child(header);
 
     if s.show_settings {
-        return panel.child(settings_body(s, &t, dark)).child(spacer()).child(footer(s, &t));
+        return panel.child(settings_body(s, &t, dark, lang)).child(spacer()).child(footer(s, &t, lang));
     }
 
     let body = match &s.usage {
-        Some(usage) => usage_body(s, usage, &t, dark),
+        Some(usage) => usage_body(s, usage, &t, dark, lang),
         None if s.error.is_some() => el(),
         None => col()
             .w_full()
             .grow(1.0)
             .center()
-            .child(text("Chargement du quota…").font(type_::BODY).color(t.text_secondary)),
+            .child(
+                text(tr(lang, "Chargement du quota…", "Loading quota…"))
+                    .font(type_::BODY)
+                    .color(t.text_secondary),
+            ),
     };
 
     let banner_text = if dark {
@@ -140,7 +154,11 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
     if let Some(banner) = error_banner {
         panel = panel.child(banner);
     }
-    panel.child(body).child(spacer()).child(settings_card(s, &t, dark)).child(footer(s, &t))
+    panel
+        .child(body)
+        .child(spacer())
+        .child(settings_card(s, &t, dark, lang))
+        .child(footer(s, &t, lang))
 }
 
 /// Multiplies the opacity of the surfaces that make up the panel background.
@@ -165,15 +183,15 @@ fn opacity_alpha(opacity: u8) -> f32 {
     (opacity.clamp(40, 100) as f32) / 100.0
 }
 
-fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
-    let theme = setting_row(
-        "Thème",
+fn settings_body(s: &State, t: &tok::Theme, dark: bool, lang: Lang) -> El {
+    let theme_row = setting_row(
+        tr(lang, "Thème", "Theme"),
         segmented(
             "theme",
             vec![
-                ("Système".to_string(), s.settings.theme == ThemeMode::System),
-                ("Clair".to_string(), s.settings.theme == ThemeMode::Light),
-                ("Sombre".to_string(), s.settings.theme == ThemeMode::Dark),
+                (tr(lang, "Système", "System").to_string(), s.settings.theme == ThemeMode::System),
+                (tr(lang, "Clair", "Light").to_string(), s.settings.theme == ThemeMode::Light),
+                (tr(lang, "Sombre", "Dark").to_string(), s.settings.theme == ThemeMode::Dark),
             ],
             dark,
             |s: &mut State, i: usize| {
@@ -185,8 +203,28 @@ fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
         t,
     );
 
-    let opacity = setting_row(
-        "Opacité",
+    let language_row = setting_row(
+        tr(lang, "Langue", "Language"),
+        segmented(
+            "language",
+            vec![
+                ("Auto".to_string(), s.settings.language == Language::Auto),
+                ("FR".to_string(), s.settings.language == Language::Fr),
+                ("EN".to_string(), s.settings.language == Language::En),
+            ],
+            dark,
+            |s: &mut State, i: usize| {
+                s.settings.language = [Language::Auto, Language::Fr, Language::En][i.min(2)];
+                history::save_settings(&s.settings);
+                crate::sync_widget(s);
+                crate::sync_menu(s);
+            },
+        ),
+        t,
+    );
+
+    let opacity_row = setting_row(
+        tr(lang, "Opacité", "Opacity"),
         segmented(
             "opacity",
             vec![
@@ -210,9 +248,9 @@ fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
         segmented(
             "align-x",
             vec![
-                ("Gauche".to_string(), s.settings.align_x == AlignX::Start),
+                (tr(lang, "Gauche", "Left").to_string(), s.settings.align_x == AlignX::Start),
                 ("Centre".to_string(), s.settings.align_x == AlignX::Center),
-                ("Droite".to_string(), s.settings.align_x == AlignX::End),
+                (tr(lang, "Droite", "Right").to_string(), s.settings.align_x == AlignX::End),
             ],
             dark,
             |s: &mut State, i: usize| {
@@ -230,9 +268,9 @@ fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
         segmented(
             "align-y",
             vec![
-                ("Haut".to_string(), s.settings.align_y == AlignY::Top),
+                (tr(lang, "Haut", "Top").to_string(), s.settings.align_y == AlignY::Top),
                 ("Centre".to_string(), s.settings.align_y == AlignY::Center),
-                ("Bas".to_string(), s.settings.align_y == AlignY::Bottom),
+                (tr(lang, "Bas", "Bottom").to_string(), s.settings.align_y == AlignY::Bottom),
             ],
             dark,
             |s: &mut State, i: usize| {
@@ -249,11 +287,14 @@ fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
     let mut screen_labels: Vec<(String, bool)> = Vec::new();
     let mut screen_keys: Vec<String> = Vec::new();
     if s.displays.is_empty() {
-        screen_labels.push(("Aucun écran détecté".to_string(), true));
+        screen_labels.push((tr(lang, "Aucun écran détecté", "No display detected").to_string(), true));
         screen_keys.push(String::new());
     } else {
         for display in &s.displays {
-            screen_labels.push((display.label.clone(), selected.as_deref() == Some(display.key.as_str())));
+            screen_labels.push((
+                crate::display_label(display, lang),
+                selected.as_deref() == Some(display.key.as_str()),
+            ));
             screen_keys.push(display.key.clone());
         }
     }
@@ -261,23 +302,23 @@ fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
         .w_full()
         .items_center()
         .justify_between()
-        .child(text("Écran").font(type_::SECTION).color(t.text_secondary))
+        .child(text(tr(lang, "Écran", "Screen")).font(type_::SECTION).color(t.text_secondary))
         .child(
-            text("panneau + widget")
+            text(tr(lang, "panneau + widget", "panel + widget"))
                 .font(TextStyle::new(10.5, 400.0))
                 .color(t.text_secondary),
         );
     let screen_control = segmented("screen", screen_labels, dark, move |s: &mut State, i: usize| {
-            if let Some(key) = screen_keys.get(i)
-                && !key.is_empty()
-            {
-                crate::log_info(&format!("réglages: écran choisi {key:?}"));
-                s.settings.screen = Some(key.clone());
-                history::save_settings(&s.settings);
-                crate::apply_position(s);
-                crate::sync_menu(s);
-            }
-        });
+        if let Some(key) = screen_keys.get(i)
+            && !key.is_empty()
+        {
+            crate::log_info(&format!("réglages: écran choisi {key:?}"));
+            s.settings.screen = Some(key.clone());
+            history::save_settings(&s.settings);
+            crate::apply_position(s);
+            crate::sync_menu(s);
+        }
+    });
 
     let flags = s.settings.tray_flags();
     let tray_icon_card = col()
@@ -292,20 +333,35 @@ fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
                 .w_full()
                 .items_center()
                 .justify_between()
-                .child(text("Fenêtres affichées").font(type_::SECTION).color(t.text_secondary))
                 .child(
-                    text("icône : la plus haute · widget : toutes")
-                        .font(TextStyle::new(10.5, 400.0))
+                    text(tr(lang, "Fenêtres affichées", "Shown windows"))
+                        .font(type_::SECTION)
                         .color(t.text_secondary),
+                )
+                .child(
+                    text(tr(
+                        lang,
+                        "icône : la plus haute · widget : toutes",
+                        "icon: fullest · widget: all",
+                    ))
+                    .font(TextStyle::new(10.5, 400.0))
+                    .color(t.text_secondary),
                 ),
         )
-        .child(switch("tray-rolling-toggle", "Fenêtre 5 h", flags[0], t, dark, |s: &mut State| {
-            crate::toggle_tray_meter(s, 0);
-        }))
-        .child(switch("tray-weekly-toggle", "Semaine", flags[1], t, dark, |s: &mut State| {
+        .child(switch(
+            "tray-rolling-toggle",
+            tr(lang, "Fenêtre 5 h", "5-hour window"),
+            flags[0],
+            t,
+            dark,
+            |s: &mut State| {
+                crate::toggle_tray_meter(s, 0);
+            },
+        ))
+        .child(switch("tray-weekly-toggle", tr(lang, "Semaine", "Week"), flags[1], t, dark, |s: &mut State| {
             crate::toggle_tray_meter(s, 1);
         }))
-        .child(switch("tray-monthly-toggle", "Mois", flags[2], t, dark, |s: &mut State| {
+        .child(switch("tray-monthly-toggle", tr(lang, "Mois", "Month"), flags[2], t, dark, |s: &mut State| {
             crate::toggle_tray_meter(s, 2);
         }));
 
@@ -318,7 +374,7 @@ fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
         .border(1.0, t.card_border)
         .child(switch(
             "taskbar-widget-toggle",
-            "Widget sur la barre des tâches",
+            tr(lang, "Widget sur la barre des tâches", "Taskbar widget"),
             s.settings.taskbar_widget,
             t,
             dark,
@@ -335,23 +391,41 @@ fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
                 .h(28.0)
                 .items_center()
                 .justify_between()
-                .child(text("Décalage horizontal").font(type_::BODY).color(t.text))
+                .child(
+                    text(tr(lang, "Décalage horizontal", "Horizontal offset"))
+                        .font(type_::BODY)
+                        .color(t.text),
+                )
                 .child(
                     row()
                         .gap(6.0)
                         .items_center()
-                        .child(tiny_button("widget-offset-left", "−", false, t, dark, |s: &mut State, _tx: &mut rune::Tx| {
-                            crate::move_widget(s, -24);
-                        }))
+                        .child(tiny_button(
+                            "widget-offset-left",
+                            "−",
+                            false,
+                            t,
+                            dark,
+                            |s: &mut State, _tx: &mut rune::Tx| {
+                                crate::move_widget(s, -24);
+                            },
+                        ))
                         .child(
                             text(format!("{} pt", s.settings.widget_offset_x))
                                 .key("widget-offset-value")
                                 .font(TextStyle::new(12.0, 500.0))
                                 .color(t.text),
                         )
-                        .child(tiny_button("widget-offset-right", "+", false, t, dark, |s: &mut State, _tx: &mut rune::Tx| {
-                            crate::move_widget(s, 24);
-                        })),
+                        .child(tiny_button(
+                            "widget-offset-right",
+                            "+",
+                            false,
+                            t,
+                            dark,
+                            |s: &mut State, _tx: &mut rune::Tx| {
+                                crate::move_widget(s, 24);
+                            },
+                        )),
                 ),
         );
 
@@ -368,8 +442,14 @@ fn settings_body(s: &State, t: &tok::Theme, dark: bool) -> El {
     col()
         .w_full()
         .gap(space::S3)
-        .child(card(theme))
-        .child(card(opacity))
+        .child(card(
+            col()
+                .w_full()
+                .gap(space::S2)
+                .child(theme_row)
+                .child(language_row),
+        ))
+        .child(card(opacity_row))
         .child(
             col()
                 .w_full()
@@ -427,28 +507,35 @@ fn segmented(
     row_el
 }
 
-fn status_line(s: &State) -> String {
+fn status_line(s: &State, lang: Lang) -> String {
     if s.loading && s.usage.is_none() {
-        return "Chargement…".to_string();
+        return tr(lang, "Chargement…", "Loading…").to_string();
     }
     match &s.updated_at {
-        Some(at) => format!("Mis à jour {}", ago(at)),
-        None => "Aucune donnée".to_string(),
+        Some(at) if lang == Lang::Fr => format!("Mis à jour {}", ago(at, lang)),
+        Some(at) => format!("Updated {}", ago(at, lang)),
+        None => tr(lang, "Aucune donnée", "No data").to_string(),
     }
 }
 
-fn ago(at: &DateTime<Local>) -> String {
+fn ago(at: &DateTime<Local>, lang: Lang) -> String {
     let secs = (Local::now() - *at).num_seconds().max(0);
     if secs < 60 {
-        "à l'instant".to_string()
+        tr(lang, "à l'instant", "just now").to_string()
     } else if secs < 3600 {
-        format!("il y a {} min", secs / 60)
-    } else {
+        if lang == Lang::Fr {
+            format!("il y a {} min", secs / 60)
+        } else {
+            format!("{} min ago", secs / 60)
+        }
+    } else if lang == Lang::Fr {
         format!("il y a {} h", secs / 3600)
+    } else {
+        format!("{} h ago", secs / 3600)
     }
 }
 
-fn usage_body(s: &State, usage: &Usage, t: &tok::Theme, dark: bool) -> El {
+fn usage_body(s: &State, usage: &Usage, t: &tok::Theme, dark: bool, lang: Lang) -> El {
     let range = if s.settings.chart_range_7d { RANGE_7D_MS } else { RANGE_24H_MS };
     let samples: Vec<Sample> = s.history.range(range).copied().collect();
 
@@ -457,40 +544,47 @@ fn usage_body(s: &State, usage: &Usage, t: &tok::Theme, dark: bool) -> El {
         .gap(space::S2)
         .child(meter_card(
             "rolling",
-            "Fenêtre 5 h",
+            tr(lang, "Fenêtre 5 h", "5-hour window"),
             &usage.rolling,
             ROLLING,
             &samples,
             range,
             &s.settings,
             t,
+            lang,
         ))
         .child(meter_card(
             "weekly",
-            "Semaine",
+            tr(lang, "Semaine", "Week"),
             &usage.weekly,
             WEEKLY,
             &samples,
             range,
             &s.settings,
             t,
+            lang,
         ))
         .child(meter_card(
             "monthly",
-            "Mois",
+            tr(lang, "Mois", "Month"),
             &usage.monthly,
             MONTHLY,
             &samples,
             range,
             &s.settings,
             t,
+            lang,
         ));
 
     let chart_header = row()
         .w_full()
         .items_center()
         .justify_between()
-        .child(text("Historique").font(type_::SECTION).color(t.text_secondary))
+        .child(
+            text(tr(lang, "Historique", "History"))
+                .font(type_::SECTION)
+                .color(t.text_secondary),
+        )
         .child(
             row()
                 .gap(4.0)
@@ -504,7 +598,7 @@ fn usage_body(s: &State, usage: &Usage, t: &tok::Theme, dark: bool) -> El {
                 ))
                 .child(tiny_button(
                     "range-7d",
-                    "7 j",
+                    tr(lang, "7 j", "7 d"),
                     s.settings.chart_range_7d,
                     t,
                     dark,
@@ -545,6 +639,7 @@ fn meter_card(
     range: i64,
     settings: &history::Settings,
     t: &tok::Theme,
+    lang: Lang,
 ) -> El {
     let used = if meter.rate_limited() { 100 } else { meter.used() };
     let severity = Severity::for_percent(used, meter.rate_limited(), settings.warn_at, settings.critical_at);
@@ -565,7 +660,11 @@ fn meter_card(
         .child(row().w_full().items_center().justify_between()
             .child(text(title).font(type_::SECTION).color(t.text_secondary))
             .child(text(format!("{used} %")).font(TextStyle::new(13.0, 600.0)).color(if severity != Severity::Ok { sev_color } else { t.text })))
-        .child(text(reset_line(meter)).font(TextStyle::new(11.5, 400.0)).color(t.text_secondary))
+        .child(
+            text(reset_line(meter, lang))
+                .font(TextStyle::new(11.5, 500.0))
+                .color(reset_time_color(t)),
+        )
         .child(spark);
 
     row()
@@ -589,24 +688,40 @@ fn meter_field(key: &str) -> fn(&Sample) -> u8 {
     }
 }
 
-fn reset_line(meter: &Meter) -> String {
+/// Red of the "time remaining" line, darker on a light panel so it stays readable.
+fn reset_time_color(t: &tok::Theme) -> Color {
+    if t.bg.r < 0.5 {
+        Color { r: 1.0, g: 0.36, b: 0.32, a: 1.0 }
+    } else {
+        Color { r: 0.66, g: 0.14, b: 0.11, a: 1.0 }
+    }
+}
+
+fn reset_line(meter: &Meter, lang: Lang) -> String {
     let remaining = 100u8.saturating_sub(if meter.rate_limited() { 100 } else { meter.used() });
     let head = if meter.rate_limited() {
-        "Limite atteinte".to_string()
-    } else {
+        tr(lang, "Limite atteinte", "Limit reached").to_string()
+    } else if lang == Lang::Fr {
         format!("Reste {remaining} %")
+    } else {
+        format!("{remaining} % left")
     };
-    match meter.resets_at().map(until_text) {
-        Some(when) if when == "maintenant" => format!("{head} · réinit. imminente"),
-        Some(when) => format!("{head} · réinit. dans {when}"),
+    match meter.resets_at().map(|at| until_text(at, lang)) {
+        Some(when) if when == tr(lang, "maintenant", "now") => {
+            format!("{head} · {}", tr(lang, "réinit. imminente", "resets any moment"))
+        }
+        Some(when) => format!(
+            "{head} · {} {when}",
+            tr(lang, "réinit. dans", "resets in")
+        ),
         None => head,
     }
 }
 
-pub fn until_text(at: DateTime<Utc>) -> String {
+pub fn until_text(at: DateTime<Utc>, lang: Lang) -> String {
     let secs = (at - Utc::now()).num_seconds();
     if secs <= 0 {
-        return "maintenant".to_string();
+        return tr(lang, "maintenant", "now").to_string();
     }
     // Round up to the next minute so a window with 2 h 59 min 30 s left reads "3 h 00 min".
     let minutes = (secs + 59) / 60;
@@ -614,15 +729,17 @@ pub fn until_text(at: DateTime<Utc>) -> String {
         format!("{minutes} min")
     } else if minutes < 1440 {
         format!("{} h {:02} min", minutes / 60, minutes % 60)
-    } else {
+    } else if lang == Lang::Fr {
         format!("{} j {} h", minutes / 1440, (minutes % 1440) / 60)
+    } else {
+        format!("{} d {} h", minutes / 1440, (minutes % 1440) / 60)
     }
 }
 
-fn settings_card(s: &State, t: &tok::Theme, dark: bool) -> El {
+fn settings_card(s: &State, t: &tok::Theme, dark: bool, lang: Lang) -> El {
     let alerts = switch(
         "alerts-toggle",
-        "Alertes Windows",
+        tr(lang, "Alertes Windows", "Windows alerts"),
         s.settings.alerts_enabled,
         t,
         dark,
@@ -636,7 +753,7 @@ fn settings_card(s: &State, t: &tok::Theme, dark: bool) -> El {
     let login_on = s.launch_at_login.is_some_and(|status| status.is_enabled());
     let login = switch(
         "login-toggle",
-        "Lancer au démarrage",
+        tr(lang, "Lancer au démarrage", "Launch at login"),
         login_on,
         t,
         dark,
@@ -690,7 +807,7 @@ fn switch(
         .child(toggle)
 }
 
-fn footer(s: &State, t: &tok::Theme) -> El {
+fn footer(s: &State, t: &tok::Theme, lang: Lang) -> El {
     let source = match &s.key_source {
         Some(path) => {
             let short = path
@@ -703,9 +820,9 @@ fn footer(s: &State, t: &tok::Theme) -> El {
                 .rev()
                 .collect::<Vec<_>>()
                 .join("/");
-            format!("Clé : {short}")
+            format!("{}: {short}", tr(lang, "Clé", "Key"))
         }
-        None => "Clé : introuvable".to_string(),
+        None => format!("{}: {}", tr(lang, "Clé", "Key"), tr(lang, "introuvable", "not found")),
     };
     row()
         .w_full()
