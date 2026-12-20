@@ -28,3 +28,6 @@ windows-sys = { version = "0.61", features = [
 
 [profile.dev]
 opt-level = 0
+
+[profile.release]
+strip = true
