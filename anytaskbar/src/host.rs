@@ -92,9 +92,12 @@ impl TaskbarWidget {
 
     /// Turns the widget on or off. Turning it off hides it right away.
     pub fn set_enabled(&self, enabled: bool) {
-        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-        shared.enabled = enabled;
-        if !enabled {
+        let hide = {
+            let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            shared.enabled = enabled;
+            !enabled
+        };
+        if hide {
             self.handle.hide();
         }
     }
@@ -106,23 +109,11 @@ impl TaskbarWidget {
     /// Places the widget on `display`, updates its content and shows or hides it according to
     /// whether the taskbar is on screen.
     pub fn present(&self, display: &DisplayGeometry, offset_x: f32, mut state: WidgetState) {
-        let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
-        if !shared.enabled {
-            self.handle.hide();
-            return;
-        }
         let (x, y) = widget_origin(display, self.options.height, offset_x);
         let target = match &display.native {
             Some(id) => DisplayTarget::Native(id.clone()),
             None => DisplayTarget::Primary,
         };
-        self.handle.set_display(target);
-        self.handle.set_placement(Some(OverlayPlacement::Rect {
-            x,
-            y,
-            width: self.options.width,
-            height: self.options.height,
-        }));
         let scale = display.scale;
         let display_rect = (
             display.pos_x.round() as i32,
@@ -130,7 +121,6 @@ impl TaskbarWidget {
             display.size_w.round() as i32,
             display.size_h.round() as i32,
         );
-        shared.display = Some(display_rect);
         // Sample the area the pill covers. The pill itself is tinted like the palette, so the
         // measured value stays consistent with the text drawn on top of it.
         let sample = (
@@ -139,15 +129,36 @@ impl TaskbarWidget {
             (200.0 * scale).round() as i32,
             ((self.options.height as f64 - 8.0) * scale).round() as i32,
         );
-        shared.sample = Some(sample);
         let visible = win::visible_on(Some(display_rect));
-        if visible
-            && let Some(dark) = win::region_is_dark(sample.0, sample.1, sample.2, sample.3)
-                .or_else(rune::tray::taskbar_dark)
-        {
-            shared.dark = dark;
+        // Shared state changes under the lock, but Rune and Win32 calls run without it:
+        // raising our window is synchronous to the UI thread, which takes this same lock.
+        let (enabled, dark) = {
+            let mut shared = self.shared.lock().unwrap_or_else(|e| e.into_inner());
+            if !shared.enabled {
+                (false, false)
+            } else {
+                shared.display = Some(display_rect);
+                shared.sample = Some(sample);
+                if visible
+                    && let Some(dark) = win::region_is_dark(sample.0, sample.1, sample.2, sample.3)
+                        .or_else(rune::tray::taskbar_dark)
+                {
+                    shared.dark = dark;
+                }
+                (true, shared.dark)
+            }
+        };
+        if !enabled {
+            self.handle.hide();
+            return;
         }
-        let dark = shared.dark;
+        self.handle.set_display(target);
+        self.handle.set_placement(Some(OverlayPlacement::Rect {
+            x,
+            y,
+            width: self.options.width,
+            height: self.options.height,
+        }));
         state.dark = dark;
         self.handle.update(move |w, _| *w = state);
         if visible {
@@ -180,21 +191,35 @@ fn spawn_keeper(
         let mut widget_hwnd: Option<isize> = None;
         loop {
             std::thread::sleep(Duration::from_millis(refresh_ms));
-            let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
-            if !state.enabled {
-                continue;
+            // Decide under the lock, then act outside it: `raise_topmost` sends a message to the
+            // UI thread, which takes this same lock in `present`, so holding it would deadlock.
+            let plan = {
+                let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
+                if !state.enabled {
+                    None
+                } else {
+                    let visible = win::visible_on(state.display);
+                    let dark_update = if visible
+                        && let Some(sample) = state.sample
+                        && let Some(dark) =
+                            win::region_is_dark(sample.0, sample.1, sample.2, sample.3)
+                        && state.dark != dark
+                    {
+                        state.dark = dark;
+                        Some(dark)
+                    } else {
+                        None
+                    };
+                    Some((visible, dark_update))
+                }
+            };
+            let Some((visible, dark_update)) = plan else { continue };
+            if let Some(dark) = dark_update {
+                handle.update(move |w, _| w.dark = dark);
             }
-            let visible = win::visible_on(state.display);
             if !visible {
                 handle.hide();
                 continue;
-            }
-            if let Some(sample) = state.sample
-                && let Some(dark) = win::region_is_dark(sample.0, sample.1, sample.2, sample.3)
-                && state.dark != dark
-            {
-                state.dark = dark;
-                handle.update(move |w, _| w.dark = dark);
             }
             handle.show();
             // Rune's show() is a no-op while the overlay is already visible, so Explorer's

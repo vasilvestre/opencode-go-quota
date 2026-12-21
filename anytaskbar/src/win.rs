@@ -125,11 +125,13 @@ pub fn find_own_window(title: &str) -> Option<isize> {
 /// Puts one of our windows back at the top of the topmost band, without activating or moving it.
 /// Rune's overlay `show()` only re-raises on a hidden-to-shown transition, so an already visible
 /// overlay stays under Explorer's taskbar after Explorer re-asserts its own topmost order.
+/// The call is async because the keeper raises from its own thread: SetWindowPos sends a message
+/// to the thread that owns the window, and that UI thread takes the same lock in `present`.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 pub fn raise_topmost(hwnd: isize) -> bool {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        HWND_TOPMOST, SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        HWND_TOPMOST, SWP_ASYNCWINDOWPOS, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SetWindowPos,
     };
     // SAFETY: `hwnd` comes from `find_own_window` on a live window owned by this process.
     unsafe {
@@ -140,7 +142,7 @@ pub fn raise_topmost(hwnd: isize) -> bool {
             0,
             0,
             0,
-            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS,
         ) != 0
     }
 }
