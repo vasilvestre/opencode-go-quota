@@ -60,13 +60,12 @@ You can also flip the "Launch at login" switch in the panel.
 
 ## Repository layout
 
-The repository is a Cargo workspace with two packages and one external crate:
+The tray app in `src/` brings two crates together, both at `vasilvestre/anytaskbar`:
 
-- The root (`src/`): the tray app, which brings the quota core and the Rune interface together.
-- `quota-core/`: the core without a user interface, with the usage API call (`api`) and the local key lookup (`creds`).
-- `anytaskbar`: the Windows taskbar widget, a separate crate at `vasilvestre/anytaskbar`. It owns the transparent overlay, its placement, the light and dark contrast, the overlap avoidance and the thread that keeps it above Explorer. The app depends on it by git revision until a tag exists.
+- `opencode-quota-core`: the core without a user interface, with the usage API call (`api`) and the local credential lookup (`creds`). The Linux COSMIC applet shares it.
+- `anytaskbar`: the Windows taskbar widget. It owns the transparent overlay, its placement, the light and dark contrast, the overlap avoidance and the thread that keeps it above Explorer.
 
-`cargo test` at the root tests the app. `cargo test --workspace` also tests `quota-core`. The `anytaskbar` tests run in its own repository with `cargo test`.
+The app depends on both by git revision until a tag exists. Their tests run in the `anytaskbar` repository with `cargo test --workspace`. `cargo test` here tests the app.
 
 ## Property tests (tear)
 
