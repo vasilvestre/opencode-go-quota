@@ -192,6 +192,112 @@ pub fn region_is_dark(x: i32, y: i32, w: i32, h: i32) -> Option<bool> {
     }
 }
 
+/// Horizontal physical intervals (left, right) taken by other programs' widgets in the taskbar
+/// that holds `display`, within the widget band `band` (top, bottom).
+#[cfg(windows)]
+#[allow(unsafe_code)]
+pub fn foreign_taskbar_intervals(
+    display: (i32, i32, i32, i32),
+    band: (i32, i32),
+) -> Vec<(i32, i32)> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, RECT};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumChildWindows, FindWindowExW, GetWindowRect, GetWindowThreadProcessId, IsWindowVisible,
+    };
+
+    struct Search {
+        shell_pid: u32,
+        own_pid: u32,
+        band_top: i32,
+        band_bottom: i32,
+        out: Vec<(i32, i32)>,
+    }
+
+    #[allow(unsafe_code)]
+    unsafe extern "system" fn visit(hwnd: HWND, lparam: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `lparam` is the live `Search` passed to `EnumChildWindows` below.
+        unsafe {
+            let search = &mut *(lparam as *mut Search);
+            if IsWindowVisible(hwnd) == 0 {
+                return 1;
+            }
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            // The taskbar's own children belong to explorer; third-party widgets do not.
+            if pid == search.shell_pid || pid == search.own_pid {
+                return 1;
+            }
+            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetWindowRect(hwnd, &mut rect) == 0 || rect.right - rect.left <= 4 {
+                return 1;
+            }
+            if rect.bottom <= search.band_top || rect.top >= search.band_bottom {
+                return 1;
+            }
+            search.out.push((rect.left, rect.right));
+            1
+        }
+    }
+
+    let mut out = Vec::new();
+    // SAFETY: class names are valid null-terminated UTF-16 strings, the callback only touches the
+    // live `Search`, and the window handles stay valid for the calls.
+    unsafe {
+        for class_name in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
+            let class: Vec<u16> = class_name.encode_utf16().chain(std::iter::once(0)).collect();
+            let mut taskbar = FindWindowExW(
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                class.as_ptr(),
+                std::ptr::null(),
+            );
+            while !taskbar.is_null() {
+                let mut bar = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                let horizontal = GetWindowRect(taskbar, &mut bar) != 0
+                    && bar.right - bar.left > bar.bottom - bar.top;
+                if horizontal
+                    && IsWindowVisible(taskbar) != 0
+                    && bar.left < display.0 + display.2
+                    && bar.right > display.0
+                    && bar.top < display.1 + display.3
+                    && bar.bottom > display.1
+                {
+                    let mut shell_pid = 0u32;
+                    GetWindowThreadProcessId(taskbar, &mut shell_pid);
+                    let mut search = Search {
+                        shell_pid,
+                        own_pid: std::process::id(),
+                        band_top: band.0,
+                        band_bottom: band.1,
+                        out: Vec::new(),
+                    };
+                    EnumChildWindows(
+                        taskbar,
+                        Some(visit),
+                        (&mut search as *mut Search) as LPARAM,
+                    );
+                    out.extend(search.out);
+                }
+                taskbar = FindWindowExW(
+                    std::ptr::null_mut(),
+                    taskbar,
+                    class.as_ptr(),
+                    std::ptr::null(),
+                );
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn foreign_taskbar_intervals(
+    _display: (i32, i32, i32, i32),
+    _band: (i32, i32),
+) -> Vec<(i32, i32)> {
+    Vec::new()
+}
+
 #[cfg(not(windows))]
 pub fn visible_on(_display: Option<(i32, i32, i32, i32)>) -> bool {
     true

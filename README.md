@@ -58,6 +58,41 @@ Le dépôt est un espace de travail Cargo à trois paquets :
 
 `cargo test` à la racine teste l'application. `cargo test --workspace` teste aussi les deux paquets.
 
+## Tests de propriété (tear)
+
+Les tests de propriété utilisent la bibliothèque [tear](https://github.com/anomalyco/tear) (`tear-pbt`). Elle est déclarée en dépendance de développement dans `Cargo.toml` à la racine et dans `anytaskbar/Cargo.toml`, sur l'étiquette GitHub `v0.4.0`. Le premier `cargo test` télécharge la dépendance depuis GitHub.
+
+Une propriété génère des entrées variées, souvent près des bornes, vérifie une règle sur chaque entrée et réduit un échec au plus petit cas qui échoue encore. Tout passe par `cargo test` : aucun outil supplémentaire n'est nécessaire.
+
+Règles vérifiées :
+
+- `src/icon.rs` : `choose_window` choisit une fenêtre activée et la plus remplie, et une fenêtre `rate-limited` gagne toujours. `Severity::for_percent` classe le pourcentage utilisé et ne redescend jamais quand le pourcentage monte.
+- `src/history.rs` : `History::prune` garde exactement les relevés datés du seuil de rétention ou après, dans l'ordre, et un second `prune` ne change rien. `Settings::tray_flags` rend toujours au moins une fenêtre.
+- `anytaskbar/tests/props.rs` : `widget_origin` centre le widget dans la bande de la barre des tâches en bas, en haut et à gauche, à une échelle de 1 à 2, et le garde dans l'écran. La propriété sur la barre des tâches en haut a révélé un bug : la branche rendait `y` sans le diviser par l'échelle. Elle est corrigée dans `anytaskbar/src/place.rs`.
+
+Options par variables d'environnement (syntaxe Bash depuis WSL) :
+
+- `PBT_REPLAY=tpbt2_… cargo test …` rejoue un échec précis avec le jeton `tpbt2_…` affiché sur la ligne `Replay natively` après un échec.
+- `PBT_SEED=<graine> cargo test …` relance la recherche avec la même graine.
+- `PBT_MAX_RUNS=500 cargo test …` lance 500 cas par propriété. `PBT_PROFILE=nightly` en lance 1000.
+- `PBT_STATS=1 cargo test <filtre> -- --nocapture` affiche le tableau des labels `collect` sur un passage réussi.
+- `PBT_FAILURE_DIR=none cargo test …` empêche l'écriture dans `.tear-failures/`.
+
+Un échec est enregistré dans `.tear-failures/` (ignoré par Git) et rejoué en premier au `cargo test` suivant. Supprime le fichier après avoir corrigé le bogue. Pour garder un bogue connu sans faire échouer la suite, ajoute `#[should_panic(expected = "Minimal counterexample")]` et `.failure_dir("none")` au test.
+
+Exemple : lancer la propriété de placement et voir les labels.
+
+```bash
+PBT_STATS=1 cargo test -p anytaskbar --test props widget_origin_stays_inside_the_taskbar_band -- --exact --nocapture
+```
+
+Sortie (les pourcentages varient selon la graine) :
+
+```text
+    left   :  51.0% (51/100 runs, 51 hits)
+    bottom :  49.0% (49/100 runs, 49 hits)
+```
+
 ## Développement
 
 Depuis WSL :

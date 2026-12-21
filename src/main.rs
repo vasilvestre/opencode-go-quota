@@ -961,11 +961,17 @@ pub fn sync_widget(s: &State) {
 pub fn panel_origin_at_widget(s: &State) -> Option<(i32, i32)> {
     let display = chosen_display(s)?;
     let scale = display.scale;
-    let (wx, wy) = anytaskbar::widget_origin(
-        &geometry(display),
-        anytaskbar::WIDGET_HEIGHT,
-        s.settings.widget_offset_x as f32,
-    );
+    let (wx, wy) = s
+        .widget
+        .as_ref()
+        .and_then(|widget| widget.last_origin())
+        .unwrap_or_else(|| {
+            anytaskbar::widget_origin(
+                &geometry(display),
+                anytaskbar::WIDGET_HEIGHT,
+                s.settings.widget_offset_x as f32,
+            )
+        });
     let panel_w = PANEL_SIZE.0 as f64 * scale;
     let panel_h = PANEL_SIZE.1 as f64 * scale;
     let gap = 8.0 * scale;

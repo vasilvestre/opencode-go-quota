@@ -234,6 +234,7 @@ impl History {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tear_pbt::prelude::*;
 
     #[test]
     fn push_rejects_bursts_and_prunes() {
@@ -245,5 +246,74 @@ mod tests {
         h.samples.insert(0, Sample { t: old, rolling: 1, weekly: 1, monthly: 1 });
         h.prune(Utc::now().timestamp_millis());
         assert_eq!(h.samples.len(), 1);
+    }
+
+    #[tear_pbt::test]
+    fn prune_keeps_samples_from_the_cutoff_in_order() {
+        let row = gens::tuple((
+            gens::i64_range(-40..=40), // offset from the cutoff: covers the boundary at 0
+            gens::u8_range(0..=120),
+            gens::u8_range(0..=120),
+            gens::u8_range(0..=120),
+        ));
+        let input_gen = gens::tuple((gens::i64_range(1_000_000_000..=1_000_100_000), gens::vec(row, 0..=12))).map(
+            |(now_ms, rows)| {
+                let cutoff = now_ms - RETENTION_MS;
+                let mut samples: Vec<Sample> = rows
+                    .into_iter()
+                    .map(|(delta, rolling, weekly, monthly)| Sample {
+                        t: cutoff + delta,
+                        rolling,
+                        weekly,
+                        monthly,
+                    })
+                    .collect();
+                // The app always stores samples sorted by time.
+                samples.sort_by_key(|s| s.t);
+                (now_ms, samples)
+            },
+        );
+        property(input_gen, |_cx, (now_ms, samples): (i64, Vec<Sample>)| {
+            let cutoff = now_ms - RETENTION_MS;
+            let expected: Vec<Sample> = samples.iter().copied().filter(|s| s.t >= cutoff).collect();
+            let mut history = History { samples };
+            history.prune(now_ms);
+            prop_assert!(
+                history.samples.iter().all(|s| s.t >= cutoff),
+                "prune kept a sample older than the cutoff"
+            );
+            prop_assert_eq!(
+                history.samples.as_slice(),
+                expected.as_slice(),
+                "prune keeps exactly the samples at or after the cutoff, in order"
+            );
+            let pruned = history.samples.clone();
+            history.prune(now_ms);
+            prop_assert_eq!(history.samples.as_slice(), pruned.as_slice(), "a second prune changes nothing");
+        })
+        .check();
+    }
+
+    #[tear_pbt::test]
+    fn tray_flags_keep_at_least_one_window() {
+        property(
+            gens::tuple((gens::bool(), gens::bool(), gens::bool())),
+            |_cx, (rolling, weekly, monthly): (bool, bool, bool)| {
+                let settings = Settings {
+                    tray_rolling: rolling,
+                    tray_weekly: weekly,
+                    tray_monthly: monthly,
+                    ..Settings::default()
+                };
+                let flags = settings.tray_flags();
+                prop_assert!(flags.iter().any(|&on| on), "at least one tray window stays enabled");
+                if rolling || weekly || monthly {
+                    prop_assert_eq!(flags, [rolling, weekly, monthly], "an enabled selection is kept as is");
+                } else {
+                    prop_assert_eq!(flags, [true, true, true], "no selection falls back to all three windows");
+                }
+            },
+        )
+        .check();
     }
 }

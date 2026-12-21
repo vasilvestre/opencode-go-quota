@@ -10,7 +10,7 @@ use rune::{
 };
 
 use crate::model::{WIDGET_HEIGHT, WidgetState, view};
-use crate::place::{DisplayGeometry, widget_origin};
+use crate::place::{DisplayGeometry, avoid_overlaps, widget_origin};
 use crate::win;
 
 #[derive(Debug, Clone)]
@@ -35,7 +35,8 @@ impl Default for TaskbarOptions {
             max_width: 470.0,
             interactive: true,
             level: OverlayLevel::AboveStatus,
-            prewarm: true,
+            // The overlay starts hidden; preparing it on first show keeps launch free of GPU prewarm.
+            prewarm: false,
             refresh_ms: 700,
         }
     }
@@ -50,6 +51,8 @@ struct Shared {
     sample: Option<(i32, i32, i32, i32)>,
     /// Whether the sampled taskbar background is dark.
     dark: bool,
+    /// Where the last `present` put the widget, in display-local points.
+    origin: Option<(f32, f32)>,
 }
 
 #[derive(Clone)]
@@ -66,6 +69,8 @@ impl TaskbarWidget {
             .interactive(options.interactive)
             .sizing(ContentSizing::FitWidth)
             .max_size((options.max_width, options.height))
+            // Text-only widget: the CPU painter avoids creating a GPU device at idle.
+            .renderer(rune::RendererKind::Cpu)
             .options(OverlayOptions {
                 placement: Some(OverlayPlacement::Rect {
                     x: 12.0,
@@ -85,6 +90,7 @@ impl TaskbarWidget {
             display: None,
             sample: None,
             dark: false,
+            origin: None,
         }));
         spawn_keeper(handle.clone(), shared.clone(), options.name, options.refresh_ms);
         TaskbarWidget { handle, shared, options }
@@ -106,10 +112,16 @@ impl TaskbarWidget {
         self.shared.lock().unwrap_or_else(|e| e.into_inner()).enabled
     }
 
+    /// Where the last `present` placed the widget, in display-local points. `None` before the
+    /// first `present` and while the widget is disabled.
+    pub fn last_origin(&self) -> Option<(f32, f32)> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner()).origin
+    }
+
     /// Places the widget on `display`, updates its content and shows or hides it according to
     /// whether the taskbar is on screen.
     pub fn present(&self, display: &DisplayGeometry, offset_x: f32, mut state: WidgetState) {
-        let (x, y) = widget_origin(display, self.options.height, offset_x);
+        let (mut x, y) = widget_origin(display, self.options.height, offset_x);
         let target = match &display.native {
             Some(id) => DisplayTarget::Native(id.clone()),
             None => DisplayTarget::Primary,
@@ -121,6 +133,20 @@ impl TaskbarWidget {
             display.size_w.round() as i32,
             display.size_h.round() as i32,
         );
+        let vertical_taskbar = display.work_x > display.pos_x + 4.0
+            && display.work_w < display.size_w - 4.0;
+        if !vertical_taskbar {
+            // Keep clear of other programs' taskbar widgets (TraySense, BatteryHub...).
+            let band_top = (display.pos_y + y as f64 * scale).round() as i32;
+            let band_bottom = band_top + (self.options.height as f64 * scale).round() as i32;
+            let occupied = win::foreign_taskbar_intervals(display_rect, (band_top, band_bottom));
+            if !occupied.is_empty() {
+                let desired = display.pos_x + x as f64 * scale;
+                let width = self.options.width as f64 * scale;
+                let placed = avoid_overlaps(desired, width, &occupied, 8.0 * scale);
+                x = ((placed - display.pos_x) / scale) as f32;
+            }
+        }
         // Sample the area the pill covers. The pill itself is tinted like the palette, so the
         // measured value stays consistent with the text drawn on top of it.
         let sample = (
@@ -139,6 +165,7 @@ impl TaskbarWidget {
             } else {
                 shared.display = Some(display_rect);
                 shared.sample = Some(sample);
+                shared.origin = Some((x, y));
                 if visible
                     && let Some(dark) = win::region_is_dark(sample.0, sample.1, sample.2, sample.3)
                         .or_else(rune::tray::taskbar_dark)

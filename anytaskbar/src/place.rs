@@ -36,7 +36,7 @@ pub fn widget_origin(display: &DisplayGeometry, height: f32, offset_x: f32) -> (
     }
     if d.work_y > d.pos_y + 4.0 && d.work_h < disp_h - 4.0 {
         // Taskbar along the top.
-        let y = (d.work_y - d.pos_y - h) / 2.0;
+        let y = (d.work_y - d.pos_y - h) / 2.0 / scale;
         return (offset_x, y.max(0.0) as f32);
     }
     // Taskbar along the bottom (the usual Windows 11 layout).
@@ -44,9 +44,43 @@ pub fn widget_origin(display: &DisplayGeometry, height: f32, offset_x: f32) -> (
     (offset_x, y.max(0.0) as f32)
 }
 
+/// Shifts `desired_left` right until the interval `[left, left + width]` clears every occupied
+/// interval, keeping `gap` from it. All values are physical screen pixels.
+pub fn avoid_overlaps(desired_left: f64, width: f64, occupied: &[(i32, i32)], gap: f64) -> f64 {
+    let mut left = desired_left;
+    // Each shift lands after at least one interval, so the interval count bounds the loop.
+    for _ in 0..=occupied.len() {
+        let right = left + width;
+        let conflict = occupied
+            .iter()
+            .filter(|&&(l, r)| left < r as f64 + gap && right + gap > l as f64)
+            .map(|&(_, r)| r as f64 + gap)
+            .fold(f64::NEG_INFINITY, f64::max);
+        if !conflict.is_finite() || conflict <= left {
+            break;
+        }
+        left = conflict;
+    }
+    left
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn avoid_overlaps_clears_other_taskbar_widgets() {
+        // Clear of everything: unchanged.
+        assert_eq!(avoid_overlaps(12.0, 180.0, &[(400, 600)], 8.0), 12.0);
+        // Starting inside a TraySense-like interval: right after it plus the gap.
+        assert_eq!(avoid_overlaps(36.0, 180.0, &[(10, 305)], 8.0), 313.0);
+        // A desired position that only extends into the next widget is moved after it.
+        assert_eq!(avoid_overlaps(100.0, 180.0, &[(150, 300)], 8.0), 308.0);
+        // Chained widgets: after the last one that still overlaps.
+        assert_eq!(avoid_overlaps(0.0, 100.0, &[(50, 120), (130, 200)], 8.0), 208.0);
+        // Already clear on the right: unchanged.
+        assert_eq!(avoid_overlaps(340.0, 180.0, &[(10, 305)], 8.0), 340.0);
+    }
 
     #[test]
     fn widget_origin_sits_inside_the_taskbar_band() {
@@ -99,6 +133,21 @@ mod tests {
             native: None,
         };
         assert_eq!(widget_origin(&top, 30.0, 12.0), (12.0, 5.0));
+
+        // Top taskbar at 125 %: band 60 px, widget 37.5 px -> centred 11.25 px from the top, 9 points.
+        let top_scaled = DisplayGeometry {
+            pos_x: 0.0,
+            pos_y: 0.0,
+            size_w: 2560.0,
+            size_h: 1440.0,
+            work_x: 0.0,
+            work_y: 60.0,
+            work_w: 2560.0,
+            work_h: 1380.0,
+            scale: 1.25,
+            native: None,
+        };
+        assert_eq!(widget_origin(&top_scaled, 30.0, 12.0), (12.0, 9.0));
 
         // Vertical taskbar on the left: the widget sits just right of it, vertically centred.
         let left = DisplayGeometry {

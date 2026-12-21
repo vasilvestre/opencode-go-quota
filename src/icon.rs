@@ -239,6 +239,7 @@ pub fn tooltip(usage: &Usage, lang: Lang) -> String {
 mod tests {
     use super::*;
     use opencode_quota_core::api::Meter;
+    use tear_pbt::prelude::*;
 
     fn usage(rolling: u8, weekly: u8, monthly: u8) -> Usage {
         Usage {
@@ -314,6 +315,146 @@ mod tests {
         limited.weekly.status = "rate-limited".into();
         assert_eq!(choose_window(&limited, [true, true, true]), (Window::Weekly, 100, true));
         assert_eq!(choose_window(&limited, [true, false, false]), (Window::Rolling, 31, false));
+    }
+
+    /// Percent near 0, 100 and above, so the cap and the ties at 100 show up often.
+    fn boundary_percent() -> Gen<u8> {
+        gens::frequency([
+            (3, gens::u8_range(0..=10)),
+            (3, gens::u8_range(95..=120)),
+            (1, gens::constant(100)),
+        ])
+    }
+
+    fn boundary_meter() -> Gen<(u8, bool)> {
+        gens::tuple((boundary_percent(), gens::bool()))
+    }
+
+    fn meter(percent: u8, limited: bool) -> Meter {
+        Meter {
+            status: if limited { "rate-limited".into() } else { "ok".into() },
+            percent,
+            resets_at: String::new(),
+        }
+    }
+
+    fn window_index(window: Window) -> usize {
+        match window {
+            Window::Rolling => 0,
+            Window::Weekly => 1,
+            Window::Monthly => 2,
+        }
+    }
+
+    #[tear_pbt::test]
+    fn choose_window_invariants() {
+        let input_gen = gens::tuple((
+            boundary_meter(),
+            boundary_meter(),
+            boundary_meter(),
+            gens::vec(gens::bool(), 3).map(|v| [v[0], v[1], v[2]]),
+        ));
+        property(
+            input_gen,
+            |_cx, (rolling, weekly, monthly, show): ((u8, bool), (u8, bool), (u8, bool), [bool; 3])| {
+                let usage = Usage {
+                    rolling: meter(rolling.0, rolling.1),
+                    weekly: meter(weekly.0, weekly.1),
+                    monthly: meter(monthly.0, monthly.1),
+                };
+                let (window, used, rate_limited) = choose_window(&usage, show);
+                let meters = [
+                    (&usage.rolling, Window::Rolling),
+                    (&usage.weekly, Window::Weekly),
+                    (&usage.monthly, Window::Monthly),
+                ];
+                let chosen = meters[window_index(window)].0;
+                let any_enabled = show.iter().any(|&on| on);
+                if any_enabled {
+                    prop_assert!(show[window_index(window)], "chose disabled window {window:?}");
+                }
+                let expected_used = if chosen.rate_limited() { 100 } else { chosen.used() };
+                prop_assert_eq!(used, expected_used, "used is 100 when limited, else the chosen meter's used share");
+                prop_assert_eq!(rate_limited, chosen.rate_limited(), "rate_limited must match the chosen meter");
+                for (i, (m, _)) in meters.iter().enumerate() {
+                    if any_enabled && !show[i] {
+                        continue;
+                    }
+                    prop_assert!(used >= m.used(), "used={used} is below considered meter {i} used={}", m.used());
+                    if m.rate_limited() {
+                        prop_assert!(rate_limited, "considered meter {i} is rate limited, so the result must be");
+                    }
+                }
+            },
+        )
+        .check();
+    }
+
+    fn severity_rank(severity: Severity) -> u8 {
+        match severity {
+            Severity::Ok => 0,
+            Severity::Warn => 1,
+            Severity::Critical => 2,
+        }
+    }
+
+    #[tear_pbt::test]
+    fn severity_classification_and_monotonicity() {
+        let input_gen = gens::tuple((
+            gens::u8_range(0..=100),       // warn_at
+            gens::u8_range(0..=100),       // delta from warn_at to critical_at
+            gens::constant_from([0u8, 1]), // 0: used near critical_at, 1: plain used
+            gens::i16_range(-2..=2),
+            gens::u8_range(0..=120),
+            gens::bool(),
+            gens::tuple((gens::u8_range(0..=120), gens::u8_range(0..=120))),
+        ));
+        property(
+            input_gen,
+            |_cx,
+             (warn_at, delta, near, offset, plain, rate_limited, (used_a, used_b)): (
+                u8,
+                u8,
+                u8,
+                i16,
+                u8,
+                bool,
+                (u8, u8),
+            )| {
+                let critical_at = (warn_at as u16 + delta as u16).min(100) as u8;
+                let used = if near == 0 {
+                    (critical_at as i16 + offset).clamp(0, 120) as u8
+                } else {
+                    plain
+                };
+                let result = Severity::for_percent(used, rate_limited, warn_at, critical_at);
+                if rate_limited {
+                    prop_assert_eq!(result, Severity::Critical, "rate limited is always critical");
+                }
+                if used >= critical_at {
+                    prop_assert_eq!(result, Severity::Critical, "used={used} critical_at={critical_at}");
+                }
+                if !rate_limited && used < warn_at {
+                    prop_assert_eq!(result, Severity::Ok, "used={used} warn_at={warn_at}");
+                }
+                if !rate_limited && warn_at <= used && used < critical_at {
+                    prop_assert_eq!(
+                        result,
+                        Severity::Warn,
+                        "used={used} warn_at={warn_at} critical_at={critical_at}"
+                    );
+                }
+                let rank_a = severity_rank(Severity::for_percent(used_a, rate_limited, warn_at, critical_at));
+                let rank_b = severity_rank(Severity::for_percent(used_b, rate_limited, warn_at, critical_at));
+                if used_a <= used_b {
+                    prop_assert!(
+                        rank_a <= rank_b,
+                        "used_a={used_a} rank_a={rank_a} used_b={used_b} rank_b={rank_b}"
+                    );
+                }
+            },
+        )
+        .check();
     }
 
 }
