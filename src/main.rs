@@ -4,29 +4,23 @@
 
 //! OpenCode Go quota tray app, built with the Rune UI framework.
 
-mod api;
-mod creds;
 mod history;
 mod i18n;
 mod icon;
-mod taskbar;
 mod view;
-mod widget;
 
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, Utc};
+use opencode_quota_core::api::{FetchError, Meter, Usage};
 use rune::{
-    App, AppHandle, AppSpec, ContentSizing, DisplayTarget, NativeDisplayId, OverlayHandle,
-    OverlayLevel, OverlayOptions, OverlayPlacement, OverlaySpec, Tray, TrayEvent, TrayItem,
-    TraySpec, Tx, WindowOptions,
+    App, AppHandle, AppSpec, NativeDisplayId, Tray, TrayEvent, TrayItem, TraySpec, Tx,
+    WindowOptions,
 };
 use rune_notify::{Identity, Notification};
-
-use api::{Meter, Usage};
 use history::{AlignX, AlignY, AlertMark, AlertState, History, Sample, Settings, ThemeMode};
 use i18n::{Lang, t, window_badge};
 use icon::{Severity, Window};
@@ -36,17 +30,6 @@ const PANEL_SIZE: (f32, f32) = (360.0, 652.0);
 
 /// Timestamp (unix ms) of the last focus loss, used to tell a tray click apart from a toggle.
 static LAST_BLUR_MS: AtomicU64 = AtomicU64::new(0);
-
-/// Whether the taskbar widget should be on screen. The keeper thread reads it to keep the widget
-/// above the taskbar and to hide it while the taskbar itself is hidden (fullscreen apps).
-static WIDGET_ENABLED: AtomicBool = AtomicBool::new(false);
-static WIDGET_LOCK: Mutex<()> = Mutex::new(());
-/// Physical rect of the display that holds the widget: (x, y, width, height).
-static WIDGET_DISPLAY: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
-/// Screen rect sampled for the taskbar background colour, in physical pixels.
-static WIDGET_SAMPLE: Mutex<Option<(i32, i32, i32, i32)>> = Mutex::new(None);
-/// Whether the sampled taskbar background is dark.
-static WIDGET_DARK: AtomicBool = AtomicBool::new(false);
 
 /// One connected display, reduced to what the panel position and settings need.
 #[derive(Debug, Clone)]
@@ -130,7 +113,7 @@ pub struct State {
     pub displays: Vec<DisplayInfo>,
     pub show_settings: bool,
     pub tray: Option<Arc<Mutex<Option<Tray>>>>,
-    pub widget: Option<OverlayHandle<widget::WidgetState>>,
+    pub widget: Option<anytaskbar::TaskbarWidget>,
 }
 
 fn loaded_state(usage: Option<Usage>, error: Option<String>) -> State {
@@ -639,7 +622,7 @@ fn main() {
     attach_parent_console();
 
     if std::env::args().any(|a| a == "--probe") {
-        taskbar::debug_probe();
+        anytaskbar::debug_probe();
         return;
     }
     if std::env::args().any(|a| a == "--check") {
@@ -676,28 +659,7 @@ fn main() {
     let widget_handle = if headless {
         None
     } else {
-        let overlay = app.overlay(
-            OverlaySpec::new("taskbar-widget", (180.0, widget::WIDGET_HEIGHT), widget::view)
-                .interactive(true)
-                .sizing(ContentSizing::FitWidth)
-                .max_size((470.0, widget::WIDGET_HEIGHT))
-                .options(OverlayOptions {
-                    placement: Some(OverlayPlacement::Rect {
-                        x: 12.0,
-                        y: 1041.0,
-                        width: 180.0,
-                        height: widget::WIDGET_HEIGHT,
-                    }),
-                    display: DisplayTarget::Primary,
-                    level: OverlayLevel::AboveStatus,
-                    prewarm: true,
-                    ..Default::default()
-                }),
-            widget::WidgetState::default(),
-        );
-        overlay.hide();
-        spawn_widget_keeper(overlay.clone());
-        Some(overlay)
+        Some(anytaskbar::TaskbarWidget::install(&mut app, anytaskbar::TaskbarOptions::default()))
     };
     {
         let handle_for_state = handle.clone();
@@ -901,33 +863,32 @@ fn chosen_display(s: &State) -> Option<&DisplayInfo> {
         .or_else(|| s.displays.first())
 }
 
-/// Top-left corner of the taskbar widget in display-local points, vertically centred on the
-/// taskbar band at the left of the display.
-pub fn widget_origin(d: &DisplayInfo, offset_x: f32) -> (f32, f32) {
-    let scale = d.scale;
-    let offset_x = offset_x.max(0.0);
-    let h = widget::WIDGET_HEIGHT as f64 * scale;
-    let disp_h = d.size_h;
-    let work_bottom = d.work_y + d.work_h;
-    let disp_bottom = d.pos_y + disp_h;
-    let band = (disp_bottom - work_bottom).max(0.0);
-    if d.work_x > d.pos_x + 4.0 && d.work_w < d.size_w - 4.0 {
-        // Vertical taskbar on the left: put the widget just right of it, vertically centred.
-        let x = (d.work_x - d.pos_x) / scale + 8.0 + offset_x as f64;
-        let y = (d.work_y - d.pos_y + (d.work_h - h) / 2.0) / scale;
-        return (x as f32, y.max(0.0) as f32);
+/// Display geometry as the widget host needs it.
+fn geometry(d: &DisplayInfo) -> anytaskbar::DisplayGeometry {
+    anytaskbar::DisplayGeometry {
+        pos_x: d.pos_x,
+        pos_y: d.pos_y,
+        size_w: d.size_w,
+        size_h: d.size_h,
+        work_x: d.work_x,
+        work_y: d.work_y,
+        work_w: d.work_w,
+        work_h: d.work_h,
+        scale: d.scale,
+        native: d.native.clone(),
     }
-    if d.work_y > d.pos_y + 4.0 && d.work_h < disp_h - 4.0 {
-        // Taskbar along the top.
-        let y = (d.work_y - d.pos_y - h) / 2.0;
-        return (offset_x, y.max(0.0) as f32);
-    }
-    // Taskbar along the bottom (the usual Windows 11 layout).
-    let y = (work_bottom + (band - h) / 2.0 - d.pos_y) / scale;
-    (offset_x, y.max(0.0) as f32)
 }
 
-fn build_widget_state(s: &State, taskbar_dark: bool) -> widget::WidgetState {
+/// Maps a quota severity to the widget's palette.
+fn widget_severity(severity: Severity) -> anytaskbar::Severity {
+    match severity {
+        Severity::Ok => anytaskbar::Severity::Ok,
+        Severity::Warn => anytaskbar::Severity::Warn,
+        Severity::Critical => anytaskbar::Severity::Critical,
+    }
+}
+
+fn build_widget_state(s: &State) -> anytaskbar::WidgetState {
     let flags = s.settings.tray_flags();
     let lang = state_lang(s);
     let mut entries = Vec::new();
@@ -950,152 +911,48 @@ fn build_widget_state(s: &State, taskbar_dark: bool) -> widget::WidgetState {
                     s.settings.warn_at,
                     s.settings.critical_at,
                 );
-                entries.push(widget::Entry {
-                    badge: window_badge(lang, *window),
-                    percent: used,
-                    severity,
+                entries.push(anytaskbar::Entry {
+                    badge: window_badge(lang, *window).to_string(),
+                    value: format!("{} %", used),
+                    severity: widget_severity(severity),
                 });
             }
         }
         _ if s.error.is_some() => placeholder = Some("indisponible"),
         _ => placeholder = Some("chargement…"),
     }
-    let lang = state_lang(s);
-    let on_open: Option<widget::OpenFn> = s.app_handle.clone().map(|handle| {
+    let on_press: Option<anytaskbar::OnPress> = s.app_handle.clone().map(|handle| {
         Arc::new(move || {
             handle.update(|s: &mut State, _: &mut Tx| open_panel_from_widget(s));
-        }) as widget::OpenFn
+        }) as anytaskbar::OnPress
     });
     let placeholder = placeholder.map(|key| match key {
         "indisponible" => t(lang, "indisponible", "unavailable").to_string(),
         _ => t(lang, "chargement…", "loading…").to_string(),
     });
-    widget::WidgetState { entries, placeholder, taskbar_dark, on_open, lang }
+    anytaskbar::WidgetState {
+        title: Some("Go".to_string()),
+        entries,
+        placeholder,
+        dark: false,
+        on_press,
+        press_label: Some(t(lang, "Ouvrir OpenCode Go", "Open OpenCode Go").to_string()),
+    }
 }
 
 /// Moves, updates and shows/hides the taskbar widget from the current state.
 pub fn sync_widget(s: &State) {
-    let Some(widget_handle) = &s.widget else { return };
-    let _guard = WIDGET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(widget) = &s.widget else { return };
     let enabled = s.settings.taskbar_widget;
-    WIDGET_ENABLED.store(enabled, Ordering::Relaxed);
+    widget.set_enabled(enabled);
     if !enabled {
-        widget_handle.hide();
         return;
     }
-    let mut visible = false;
-    if let Some(display) = chosen_display(s) {
-        let target = match &display.native {
-            Some(id) => DisplayTarget::Native(id.clone()),
-            None => DisplayTarget::Primary,
-        };
-        let (x, y) = widget_origin(display, s.settings.widget_offset_x as f32);
-        widget_handle.set_display(target);
-        widget_handle.set_placement(Some(OverlayPlacement::Rect {
-            x,
-            y,
-            width: 220.0,
-            height: widget::WIDGET_HEIGHT,
-        }));
-        let scale = display.scale;
-        let display_rect = (
-            display.pos_x.round() as i32,
-            display.pos_y.round() as i32,
-            display.size_w.round() as i32,
-            display.size_h.round() as i32,
-        );
-        *WIDGET_DISPLAY.lock().unwrap_or_else(|e| e.into_inner()) = Some(display_rect);
-        // Sample the area the pill covers. The pill itself is tinted like the palette, so the
-        // measured value stays consistent with the text drawn on top of it.
-        let sample = (
-            (display.pos_x + (x as f64 + 6.0) * scale).round() as i32,
-            (display.pos_y + (y as f64 + 4.0) * scale).round() as i32,
-            (200.0 * scale).round() as i32,
-            ((widget::WIDGET_HEIGHT as f64 - 8.0) * scale).round() as i32,
-        );
-        *WIDGET_SAMPLE.lock().unwrap_or_else(|e| e.into_inner()) = Some(sample);
-        visible = taskbar::visible_on(Some(display_rect));
-        if visible
-            && let Some(dark) = taskbar::region_is_dark(sample.0, sample.1, sample.2, sample.3)
-                .or_else(rune::tray::taskbar_dark)
-        {
-            WIDGET_DARK.store(dark, Ordering::Relaxed);
-        }
-    }
-    let state = build_widget_state(s, WIDGET_DARK.load(Ordering::Relaxed));
-    widget_handle.update(move |w, _| *w = state);
-    if visible {
-        widget_handle.show();
-        if let Some(hwnd) = taskbar::find_own_window("taskbar-widget") {
-            taskbar::raise_topmost(hwnd);
-        }
-    } else {
-        widget_handle.hide();
-    }
-}
-
-/// Keeps the widget above the taskbar. Explorer re-asserts its own topmost z-order when the
-/// taskbar is re-shown (after a fullscreen app, an Explorer restart, a click on the taskbar),
-/// which buries a topmost overlay until it is raised again. This also hides the widget while the
-/// taskbar is hidden or covered by a fullscreen app on its display, and re-reads the taskbar
-/// background colour so the text keeps its contrast.
-fn spawn_widget_keeper(handle: OverlayHandle<widget::WidgetState>) {
-    let spawned = std::thread::Builder::new().name("widget-keeper".into()).spawn(move || {
-        let mut last: Option<(bool, bool)> = None;
-        let mut tick: u32 = 0;
-        let mut widget_hwnd: Option<isize> = None;
-        loop {
-            std::thread::sleep(Duration::from_millis(700));
-            let _guard = WIDGET_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-            let enabled = WIDGET_ENABLED.load(Ordering::Relaxed);
-            let display = *WIDGET_DISPLAY.lock().unwrap_or_else(|e| e.into_inner());
-            let visible = taskbar::visible_on(display);
-            tick = tick.wrapping_add(1);
-            if tick % 850 == 0 {
-                log_info(&format!(
-                    "widget: heartbeat enabled={enabled} visible={visible} display={display:?} dark={}",
-                    WIDGET_DARK.load(Ordering::Relaxed)
-                ));
-            }
-            if last != Some((enabled, visible)) {
-                log_info(&format!(
-                    "widget: enabled={enabled} taskbar_visible={visible} availability={:?} failure={:?}",
-                    handle.availability(),
-                    handle.failure()
-                ));
-                last = Some((enabled, visible));
-            }
-            if !enabled {
-                continue;
-            }
-            if visible {
-                if let Some(sample) = *WIDGET_SAMPLE.lock().unwrap_or_else(|e| e.into_inner())
-                    && let Some(dark) =
-                        taskbar::region_is_dark(sample.0, sample.1, sample.2, sample.3)
-                    && WIDGET_DARK.swap(dark, Ordering::Relaxed) != dark
-                {
-                    log_info(&format!("widget: taskbar_dark={dark}"));
-                    handle.update(move |w, _| w.taskbar_dark = dark);
-                }
-                handle.show();
-                // Rune's show() is a no-op while the overlay is already visible, so Explorer's
-                // taskbar can end up above it (notably on secondary taskbars). Re-raise ourselves.
-                let found = match widget_hwnd {
-                    Some(hwnd) if taskbar::raise_topmost(hwnd) => Some(hwnd),
-                    _ => taskbar::find_own_window("taskbar-widget").filter(|&hwnd| taskbar::raise_topmost(hwnd)),
-                };
-                widget_hwnd = found;
-                if widget_hwnd.is_none() && tick.is_multiple_of(40) {
-                    log_info("widget: fenêtre du widget introuvable pour la mise au premier plan");
-                }
-            } else {
-                handle.hide();
-            }
-        }
-    });
-    if let Err(err) = spawned {
-        log_error(&format!("widget-keeper: {err}"));
-    }
+    let Some(display) = chosen_display(s) else {
+        widget.hide();
+        return;
+    };
+    widget.present(&geometry(display), s.settings.widget_offset_x as f32, build_widget_state(s));
 }
 
 /// Top-left corner of the panel when it opens from a click on the taskbar widget: just above the
@@ -1104,13 +961,17 @@ fn spawn_widget_keeper(handle: OverlayHandle<widget::WidgetState>) {
 pub fn panel_origin_at_widget(s: &State) -> Option<(i32, i32)> {
     let display = chosen_display(s)?;
     let scale = display.scale;
-    let (wx, wy) = widget_origin(display, s.settings.widget_offset_x as f32);
+    let (wx, wy) = anytaskbar::widget_origin(
+        &geometry(display),
+        anytaskbar::WIDGET_HEIGHT,
+        s.settings.widget_offset_x as f32,
+    );
     let panel_w = PANEL_SIZE.0 as f64 * scale;
     let panel_h = PANEL_SIZE.1 as f64 * scale;
     let gap = 8.0 * scale;
     let widget_x = display.pos_x + wx as f64 * scale;
     let widget_top = display.pos_y + wy as f64 * scale;
-    let widget_h = widget::WIDGET_HEIGHT as f64 * scale;
+    let widget_h = anytaskbar::WIDGET_HEIGHT as f64 * scale;
 
     let min_x = display.work_x + 4.0 * scale;
     let max_x = (display.work_x + display.work_w - panel_w - 4.0 * scale).max(min_x);
@@ -1189,6 +1050,35 @@ fn update_tray_error(tray_slot: &Arc<Mutex<Option<Tray>>>, error: &str) {
     }
 }
 
+/// Formats a usage API failure in the interface language.
+fn api_error(err: &FetchError, lang: Lang) -> String {
+    match err {
+        FetchError::Network(e) => {
+            format!("{}{e}", t(lang, "Requête échouée: ", "Request failed: "))
+        }
+        FetchError::Body(e) => format!(
+            "{}{e}",
+            t(lang, "Lecture de la réponse échouée: ", "Reading the response failed: ")
+        ),
+        FetchError::Refused => {
+            t(lang, "clé API refusée (401)", "API key refused (401)").to_string()
+        }
+        FetchError::NoSubscription => t(
+            lang,
+            "cette clé n'a pas d'abonnement OpenCode Go actif (403)",
+            "this key has no active OpenCode Go subscription (403)",
+        )
+        .to_string(),
+        FetchError::UnexpectedStatus(code) => format!(
+            "{} — HTTP {code}",
+            t(lang, "réponse inattendue du serveur", "unexpected response from the server")
+        ),
+        FetchError::BadJson(e) => {
+            format!("{}{e}", t(lang, "Réponse JSON invalide: ", "Invalid JSON response: "))
+        }
+    }
+}
+
 fn spawn_worker(handle: AppHandle<State>, tray_slot: Arc<Mutex<Option<Tray>>>, rx: Receiver<()>) {
     let spawned = std::thread::Builder::new().name("quota-poll".into()).spawn(move || {
         if let Err(err) = rune_notify::register(&Identity::new(APP_ID, "OpenCode Go")) {
@@ -1207,7 +1097,7 @@ fn spawn_worker(handle: AppHandle<State>, tray_slot: Arc<Mutex<Option<Tray>>>, r
             let mut error_out: Option<String> = None;
             let mut source_out: Option<String> = None;
 
-            match creds::find_key() {
+            match opencode_quota_core::creds::find_key() {
                 None => {
                     error_out = Some(
                         t(
@@ -1220,7 +1110,7 @@ fn spawn_worker(handle: AppHandle<State>, tray_slot: Arc<Mutex<Option<Tray>>>, r
                 }
                 Some(found) => {
                     source_out = Some(found.source.clone());
-                    match api::fetch(&found.key, lang) {
+                    match opencode_quota_core::api::fetch(&found.key) {
                         Ok(usage) => {
                             history.push(usage.rolling.used(), usage.weekly.used(), usage.monthly.used());
                             history::save_history(&history);
@@ -1236,8 +1126,9 @@ fn spawn_worker(handle: AppHandle<State>, tray_slot: Arc<Mutex<Option<Tray>>>, r
                             usage_out = Some(usage);
                         }
                         Err(err) => {
-                            error_out = Some(err.clone());
-                            update_tray_error(&tray_slot, &err);
+                            let message = api_error(&err, lang);
+                            error_out = Some(message.clone());
+                            update_tray_error(&tray_slot, &message);
                         }
                     }
                 }
@@ -1373,7 +1264,7 @@ fn set_login_cli(on: bool) {
 
 fn check_cli() {
     let lang = i18n::resolve(history::load_settings().language);
-    match creds::find_key() {
+    match opencode_quota_core::creds::find_key() {
         None => {
             println!(
                 "{}",
@@ -1387,7 +1278,7 @@ fn check_cli() {
         }
         Some(found) => {
             println!("{}: {}", t(lang, "Clé trouvée", "Key found"), found.source);
-            match api::fetch(&found.key, lang) {
+            match opencode_quota_core::api::fetch(&found.key) {
                 Ok(usage) => {
                     println!(
                         "{:<10}: {:>3} % {} ({})",
@@ -1412,7 +1303,7 @@ fn check_cli() {
                     );
                 }
                 Err(err) => {
-                    println!("{}: {err}", t(lang, "Erreur API", "API error"));
+                    println!("{}: {}", t(lang, "Erreur API", "API error"), api_error(&err, lang));
                     std::process::exit(1);
                 }
             }
@@ -1695,17 +1586,18 @@ mod tests {
         let mut s = loaded_state(Some(demo_usage()), None);
         s.settings = Settings { language: Language::Fr, ..Settings::default() };
         s.error = None;
-        let state = build_widget_state(&s, false);
-        let badges: Vec<&str> = state.entries.iter().map(|e| e.badge).collect();
+        let state = build_widget_state(&s);
+        let badges: Vec<&str> = state.entries.iter().map(|e| e.badge.as_str()).collect();
         assert_eq!(badges, vec!["5H", "S", "M"]);
         assert!(state.placeholder.is_none());
+        assert_eq!(state.title.as_deref(), Some("Go"));
 
         s.settings.tray_weekly = false;
         s.settings.tray_monthly = false;
-        let state = build_widget_state(&s, false);
+        let state = build_widget_state(&s);
         assert_eq!(state.entries.len(), 1);
         assert_eq!(state.entries[0].badge, "5H");
-        assert_eq!(state.entries[0].percent, 31);
+        assert_eq!(state.entries[0].value, "31 %");
 
         // A rate-limited window shows 100 % in the critical colour.
         let mut limited = demo_usage();
@@ -1713,63 +1605,27 @@ mod tests {
         let mut s2 = loaded_state(Some(limited), None);
         s2.settings = Settings { language: Language::Fr, ..Settings::default() };
         s2.error = None;
-        let state = build_widget_state(&s2, false);
+        let state = build_widget_state(&s2);
         let weekly = state.entries.iter().find(|e| e.badge == "S").unwrap();
-        assert_eq!(weekly.percent, 100);
-        assert_eq!(weekly.severity, Severity::Critical);
+        assert_eq!(weekly.value, "100 %");
+        assert_eq!(weekly.severity, anytaskbar::Severity::Critical);
 
         // Error and loading states show a placeholder instead of stale numbers.
         let mut err = loaded_state(None, Some("401".into()));
         err.settings = Settings { language: Language::Fr, ..Settings::default() };
-        assert_eq!(build_widget_state(&err, false).placeholder.as_deref(), Some("indisponible"));
+        assert_eq!(build_widget_state(&err).placeholder.as_deref(), Some("indisponible"));
         let mut loading = loaded_state(None, None);
         loading.settings = Settings { language: Language::Fr, ..Settings::default() };
-        assert_eq!(build_widget_state(&loading, false).placeholder.as_deref(), Some("chargement…"));
+        assert_eq!(build_widget_state(&loading).placeholder.as_deref(), Some("chargement…"));
         // English follows the language setting: W badge and English placeholders.
         loading.settings.language = Language::En;
-        assert_eq!(build_widget_state(&loading, false).placeholder.as_deref(), Some("loading…"));
+        assert_eq!(build_widget_state(&loading).placeholder.as_deref(), Some("loading…"));
         let mut en = loaded_state(Some(demo_usage()), None);
         en.error = None;
         en.settings = Settings { language: Language::En, ..Settings::default() };
-        let badges: Vec<&str> = build_widget_state(&en, false).entries.iter().map(|e| e.badge).collect();
+        let state = build_widget_state(&en);
+        let badges: Vec<&str> = state.entries.iter().map(|e| e.badge.as_str()).collect();
         assert_eq!(badges, vec!["5H", "W", "M"]);
-    }
-
-    #[test]
-    fn widget_origin_sits_inside_the_taskbar_band() {
-        let displays = fake_displays();
-        // Primary 1920x1080, work area 1920x1032 -> bottom taskbar 48 px, widget 30 tall.
-        let (x, y) = widget_origin(&displays[0], 12.0);
-        assert_eq!(x, 12.0);
-        assert_eq!(y, 1032.0 + (48.0 - 30.0) / 2.0);
-
-        // Second screen at 125 %: work 2560x1392 at scale 1.25 -> band 48 px, widget 37.5 px.
-        let (x, y) = widget_origin(&displays[1], 12.0);
-        assert_eq!(x, 12.0);
-        let expected = (1392.0 + (48.0 - 30.0 * 1.25) / 2.0) / 1.25;
-        assert!((y - expected as f32).abs() < 0.01, "y={y} expected={expected}");
-
-        // Top taskbar: work area starts 40 px below the display top (scale 1).
-        let top = DisplayInfo {
-            key: "top".into(),
-            label: "Top".into(),
-            number: None,
-            primary: true,
-            pos_x: 0.0,
-            pos_y: 0.0,
-            size_w: 1920.0,
-            size_h: 1080.0,
-            work_x: 0.0,
-            work_y: 40.0,
-            work_w: 1920.0,
-            work_h: 1040.0,
-            scale: 1.0,
-            native: None,
-        };
-        assert_eq!(widget_origin(&top, 12.0), (12.0, 5.0));
-        // Moving the widget shifts it right, clamped at 0 on the left.
-        assert_eq!(widget_origin(&displays[0], 312.0).0, 312.0);
-        assert_eq!(widget_origin(&displays[0], 0.0).0, 0.0);
     }
 
     #[test]

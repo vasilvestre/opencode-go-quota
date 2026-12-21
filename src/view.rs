@@ -4,7 +4,7 @@ use chrono::{DateTime, Local, Utc};
 use rune::tok::{self, radius, space, type_};
 use rune::{Color, Cx, El, Shape, TextStyle, canvas, col, el, row, spacer, text};
 
-use crate::api::{Meter, Usage};
+use opencode_quota_core::api::{Meter, Usage};
 use crate::history::{AlignX, AlignY, RANGE_7D_MS, RANGE_24H_MS, Sample, ThemeMode};
 use crate::i18n::{self, Lang, Language, tr};
 use crate::icon::Severity;

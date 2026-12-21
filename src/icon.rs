@@ -3,7 +3,7 @@
 
 use rune::TrayIcon;
 
-use crate::api::Usage;
+use opencode_quota_core::api::Usage;
 use crate::i18n::{self, Lang};
 
 /// 48 px keeps the ring and badge readable when Windows scales it to 16, 20 or 32 px.
@@ -59,7 +59,7 @@ pub fn choose_window(usage: &Usage, show: [bool; 3]) -> (Window, u8, bool) {
         (&usage.weekly, Window::Weekly),
         (&usage.monthly, Window::Monthly),
     ];
-    let mut enabled: Vec<(&crate::api::Meter, Window)> = meters
+    let mut enabled: Vec<(&opencode_quota_core::api::Meter, Window)> = meters
         .iter()
         .enumerate()
         .filter(|(i, _)| show.get(*i).copied().unwrap_or(true))
@@ -238,7 +238,7 @@ pub fn tooltip(usage: &Usage, lang: Lang) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api::Meter;
+    use opencode_quota_core::api::Meter;
 
     fn usage(rolling: u8, weekly: u8, monthly: u8) -> Usage {
         Usage {

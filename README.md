@@ -48,6 +48,16 @@ opencode-go-quota.exe --set-login off
 
 Tu peux aussi basculer l'interrupteur « Lancer au démarrage » dans le panneau.
 
+## Structure du dépôt
+
+Le dépôt est un espace de travail Cargo à trois paquets :
+
+- `anytaskbar/` : le widget de la barre des tâches Windows. Il gère l'overlay transparent, son placement, le contraste clair/sombre et le thread qui le maintient au-dessus d'Explorer.
+- `quota-core/` : le cœur sans interface, avec l'appel à l'API d'usage (`api`) et la recherche de la clé locale (`creds`).
+- La racine (`src/`) : l'application tray, qui réunit les deux paquets et l'interface Rune.
+
+`cargo test` à la racine teste l'application. `cargo test --workspace` teste aussi les deux paquets.
+
 ## Développement
 
 Depuis WSL :

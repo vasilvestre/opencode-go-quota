@@ -1,35 +1,65 @@
-//! Taskbar widget: a small transparent overlay sitting on the Windows taskbar next to the icons,
-//! showing the selected quota windows at a glance (like TraySense's inline readouts).
+//! What the widget shows and how it draws: a single row of short "badge value" readouts that
+//! sits straight on the taskbar with no background of its own.
 
+use std::fmt;
 use std::sync::Arc;
 
 use rune::{Color, Cx, El, TextStyle, row, text};
 
-use crate::i18n::{Lang, t};
-use crate::icon::Severity;
-
+/// Height of the widget band in points, matching the taskbar row it sits in.
 pub const WIDGET_HEIGHT: f32 = 30.0;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Ok,
+    Warn,
+    Critical,
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
-    pub badge: &'static str,
-    pub percent: u8,
+    /// Short label: "5H", "S", "M".
+    pub badge: String,
+    /// Already formatted: "38 %", "54°".
+    pub value: String,
     pub severity: Severity,
 }
 
-pub type OpenFn = Arc<dyn Fn() + Send + Sync>;
+pub type OnPress = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct WidgetState {
+    /// Optional muted leading label ("Go").
+    pub title: Option<String>,
     pub entries: Vec<Entry>,
-    /// Shown instead of the entries while there is no data ("…", "indisponible").
+    /// Shown when entries is empty.
     pub placeholder: Option<String>,
-    /// Whether the taskbar itself is dark, so the text keeps enough contrast.
-    pub taskbar_dark: bool,
-    /// Called when the pill is clicked: opens the panel and refreshes the quota.
-    pub on_open: Option<OpenFn>,
-    /// Interface language, for the click label and placeholder text.
-    pub lang: Lang,
+    /// Whether the taskbar background is dark.
+    pub dark: bool,
+    /// Called when the pill is clicked.
+    pub on_press: Option<OnPress>,
+    /// Accessibility label for the button.
+    pub press_label: Option<String>,
+}
+
+impl fmt::Debug for WidgetState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // The press handler is a closure, so it has no Debug of its own; show whether one is set.
+        struct Press(bool);
+        impl fmt::Debug for Press {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                if self.0 { f.write_str("Some(<fn>)") } else { f.write_str("None") }
+            }
+        }
+        f.debug_struct("WidgetState")
+            .field("title", &self.title)
+            .field("entries", &self.entries)
+            .field("placeholder", &self.placeholder)
+            .field("dark", &self.dark)
+            .field("on_press", &Press(self.on_press.is_some()))
+            .field("press_label", &self.press_label)
+            .finish()
+    }
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> Color {
@@ -57,7 +87,7 @@ fn value_color(severity: Severity, dark: bool) -> Color {
 }
 
 pub fn view(s: &WidgetState, _cx: &mut Cx<WidgetState>) -> El {
-    let dark = s.taskbar_dark;
+    let dark = s.dark;
     // No background: the text sits straight on the taskbar, like the other readouts.
     let mut line = row()
         .key("widget-root")
@@ -67,18 +97,22 @@ pub fn view(s: &WidgetState, _cx: &mut Cx<WidgetState>) -> El {
         .gap(10.0)
         .px(4.0)
         .role("button")
-        .label(t(s.lang, "Ouvrir OpenCode Go", "Open OpenCode Go"))
         .on_press(|w: &mut WidgetState, _tx: &mut rune::Tx| {
-            if let Some(open) = &w.on_open {
-                open();
+            if let Some(p) = &w.on_press {
+                p();
             }
-        })
-        .child(
-            text("Go")
-                .key("widget-brand")
+        });
+    if let Some(label) = &s.press_label {
+        line = line.label(label.clone());
+    }
+    if let Some(title) = &s.title {
+        line = line.child(
+            text(title.clone())
+                .key("widget-title")
                 .font(TextStyle::new(11.5, 700.0))
                 .color(muted_text(dark)),
         );
+    }
 
     if s.entries.is_empty() {
         let label = s.placeholder.clone().unwrap_or_else(|| "…".to_string());
@@ -99,12 +133,12 @@ pub fn view(s: &WidgetState, _cx: &mut Cx<WidgetState>) -> El {
                 .gap(4.0)
                 .items_center()
                 .child(
-                    text(entry.badge)
+                    text(entry.badge.clone())
                         .font(TextStyle::new(12.0, 600.0))
                         .color(muted_text(dark)),
                 )
                 .child(
-                    text(format!("{} %", entry.percent))
+                    text(entry.value.clone())
                         .font(TextStyle::new(13.5, 700.0))
                         .color(color),
                 ),
@@ -121,15 +155,16 @@ mod tests {
     #[test]
     fn renders_entries_for_selected_windows() {
         let state = WidgetState {
+            title: None,
             entries: vec![
-                Entry { badge: "5H", percent: 13, severity: Severity::Ok },
-                Entry { badge: "S", percent: 63, severity: Severity::Ok },
-                Entry { badge: "M", percent: 96, severity: Severity::Critical },
+                Entry { badge: "5H".into(), value: "13 %".into(), severity: Severity::Ok },
+                Entry { badge: "S".into(), value: "63 %".into(), severity: Severity::Ok },
+                Entry { badge: "M".into(), value: "96 %".into(), severity: Severity::Critical },
             ],
             placeholder: None,
-            taskbar_dark: false,
-            on_open: None,
-            lang: Lang::Fr,
+            dark: false,
+            on_press: None,
+            press_label: None,
         };
         let mut rt = Runtime::new(state, view, (260.0, WIDGET_HEIGHT), Env::new(false, 1.0));
         rt.frame(0.0);
@@ -138,6 +173,7 @@ mod tests {
         assert!(rt.find("widget-S").is_some());
         assert!(rt.find("widget-M").is_some());
         assert!(rt.find("widget-placeholder").is_none());
+        assert!(rt.find("widget-title").is_none());
     }
 
     #[test]
@@ -145,13 +181,14 @@ mod tests {
         let pressed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = pressed.clone();
         let state = WidgetState {
-            entries: vec![Entry { badge: "5H", percent: 13, severity: Severity::Ok }],
+            title: None,
+            entries: vec![Entry { badge: "5H".into(), value: "13 %".into(), severity: Severity::Ok }],
             placeholder: None,
-            taskbar_dark: false,
-            on_open: Some(Arc::new(move || {
+            dark: false,
+            on_press: Some(Arc::new(move || {
                 flag.store(true, std::sync::atomic::Ordering::Relaxed);
             })),
-            lang: Lang::Fr,
+            press_label: None,
         };
         let mut rt = Runtime::new(state, view, (200.0, WIDGET_HEIGHT), Env::new(false, 1.0));
         rt.frame(0.0);
@@ -167,16 +204,33 @@ mod tests {
     #[test]
     fn renders_placeholder_without_data() {
         let state = WidgetState {
+            title: None,
             entries: Vec::new(),
             placeholder: Some("indisponible".into()),
-            taskbar_dark: true,
-            on_open: None,
-            lang: Lang::En,
+            dark: true,
+            on_press: None,
+            press_label: None,
         };
         let mut rt = Runtime::new(state, view, (160.0, WIDGET_HEIGHT), Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.find("widget-placeholder").is_some());
         assert!(rt.find("widget-5H").is_none());
+    }
+
+    #[test]
+    fn renders_title_when_set() {
+        let state = WidgetState {
+            title: Some("Go".into()),
+            entries: vec![Entry { badge: "5H".into(), value: "13 %".into(), severity: Severity::Ok }],
+            ..WidgetState::default()
+        };
+        let mut rt = Runtime::new(state, view, (260.0, WIDGET_HEIGHT), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("widget-title").is_some());
+
+        let mut rt = Runtime::new(WidgetState::default(), view, (260.0, WIDGET_HEIGHT), Env::new(false, 1.0));
+        rt.frame(0.0);
+        assert!(rt.find("widget-title").is_none());
     }
 
     #[test]
