@@ -42,7 +42,12 @@ fn open_panel_pressed() -> OnPress {
             ] {
                 command.env_remove(key);
             }
-            let _ = command.spawn();
+            if let Ok(mut child) = command.spawn() {
+                // Reap the child so clicks do not leave zombies under the panel.
+                std::thread::spawn(move || {
+                    let _ = child.wait();
+                });
+            }
         }
     })
 }
