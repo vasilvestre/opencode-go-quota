@@ -4,6 +4,16 @@ App de zone de notification Windows pour suivre le quota OpenCode Go. Elle affic
 
 Elle est écrite en Rust avec le framework d'interface [Rune](https://github.com/anomalyco/rune) d'Anomaly.
 
+## Aperçu
+
+Panneau ouvert, avec le widget sur la barre des tâches :
+
+![Panneau OpenCode Go](docs/panel.png)
+
+Widget seul sur la barre des tâches, panneau fermé :
+
+![Widget OpenCode Go sur la barre des tâches](docs/widget.png)
+
 ## Fonctionnalités
 
 - Icône de tray en anneau coloré : vert sous le seuil d'alerte, orange au-dessus, rouge à la limite ou quand le quota est bloqué. Un badge au centre indique de quelle fenêtre il s'agit : `5H`, `S` (semaine) ou `M` (mois).
@@ -110,14 +120,17 @@ Scènes de prévisualisation : `loaded`, `error`, `critical`, `settings`, `light
 
 ### En CI (GitHub Actions)
 
-Le dépôt `vasilvestre/opencode-go-quota` construit l'exe à chaque push sur `main` (`.github/workflows/windows.yml`, runner `windows-latest`, MSVC). L'artefact `opencode-go-quota-windows-x64` contient un zip avec `opencode-go-quota.exe` et ce README.
+Le dépôt `vasilvestre/opencode-go-quota` construit l'exe à chaque push sur `main` (`.github/workflows/windows.yml`, runner `windows-latest`, MSVC). L'exe utilise le CRT statique et est strippé, donc il tourne sans Visual C++ Redistributable. L'artefact `opencode-go-quota-windows-x64` contient :
+
+- `opencode-go-quota-windows-x64.zip` : exe portable plus ce README, à décompresser et lancer.
+- `opencode-go-quota-setup-<version>.exe` : installateur par utilisateur (Inno Setup, `installer/opencode-go-quota.iss`), installe dans `%LOCALAPPDATA%\Programs\OpenCodeGoQuota`, crée le raccourci du menu Démarrer et retire le lancement au démarrage à la désinstallation. Il n'est pas signé : SmartScreen affiche « Windows protected your PC », cliquer sur « More info » puis « Run anyway ».
 
 ```bash
 gh run list --limit 3
 gh run download -n opencode-go-quota-windows-x64
 ```
 
-Un tag `v*` pousse le zip dans une release GitHub.
+Un tag `v*` pousse le zip portable et l'installateur dans une release GitHub.
 
 Le build release est en sous-système Windows GUI : lancer l'exe depuis l'Explorateur ou au démarrage n'ouvre aucune console. Les options `--check`, `--probe` et `--set-login` n'affichent leur sortie que si la sortie standard est redirigée (par exemple `opencode-go-quota.exe --check > out.txt`) ou depuis une console attachée.
 
