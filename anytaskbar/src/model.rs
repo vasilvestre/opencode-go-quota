@@ -18,7 +18,7 @@ pub enum Severity {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
-    /// Short label: "5H", "S", "M".
+    /// Short label: "CPU", "RAM".
     pub badge: String,
     /// Already formatted: "38 %", "54°".
     pub value: String,
@@ -29,7 +29,7 @@ pub type OnPress = Arc<dyn Fn() + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct WidgetState {
-    /// Optional muted leading label ("Go").
+    /// Optional muted leading label ("SYS").
     pub title: Option<String>,
     pub entries: Vec<Entry>,
     /// Shown when entries is empty.
@@ -48,7 +48,11 @@ impl fmt::Debug for WidgetState {
         struct Press(bool);
         impl fmt::Debug for Press {
             fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                if self.0 { f.write_str("Some(<fn>)") } else { f.write_str("None") }
+                if self.0 {
+                    f.write_str("Some(<fn>)")
+                } else {
+                    f.write_str("None")
+                }
             }
         }
         f.debug_struct("WidgetState")
@@ -63,15 +67,28 @@ impl fmt::Debug for WidgetState {
 }
 
 fn rgb(r: u8, g: u8, b: u8) -> Color {
-    Color { r: r as f32 / 255.0, g: g as f32 / 255.0, b: b as f32 / 255.0, a: 1.0 }
+    Color {
+        r: r as f32 / 255.0,
+        g: g as f32 / 255.0,
+        b: b as f32 / 255.0,
+        a: 1.0,
+    }
 }
 
 fn base_text(dark: bool) -> Color {
-    if dark { rgb(240, 240, 242) } else { rgb(30, 30, 34) }
+    if dark {
+        rgb(240, 240, 242)
+    } else {
+        rgb(30, 30, 34)
+    }
 }
 
 fn muted_text(dark: bool) -> Color {
-    if dark { rgb(175, 175, 182) } else { rgb(96, 96, 104) }
+    if dark {
+        rgb(175, 175, 182)
+    } else {
+        rgb(96, 96, 104)
+    }
 }
 
 /// Colour of a value: near-black on a light bar, near-white on a dark bar, like the other
@@ -153,13 +170,25 @@ mod tests {
     use rune::{Env, Runtime};
 
     #[test]
-    fn renders_entries_for_selected_windows() {
+    fn renders_entries() {
         let state = WidgetState {
             title: None,
             entries: vec![
-                Entry { badge: "5H".into(), value: "13 %".into(), severity: Severity::Ok },
-                Entry { badge: "S".into(), value: "63 %".into(), severity: Severity::Ok },
-                Entry { badge: "M".into(), value: "96 %".into(), severity: Severity::Critical },
+                Entry {
+                    badge: "CPU".into(),
+                    value: "13 %".into(),
+                    severity: Severity::Ok,
+                },
+                Entry {
+                    badge: "RAM".into(),
+                    value: "63 %".into(),
+                    severity: Severity::Ok,
+                },
+                Entry {
+                    badge: "SSD".into(),
+                    value: "96 %".into(),
+                    severity: Severity::Critical,
+                },
             ],
             placeholder: None,
             dark: false,
@@ -169,20 +198,24 @@ mod tests {
         let mut rt = Runtime::new(state, view, (260.0, WIDGET_HEIGHT), Env::new(false, 1.0));
         rt.frame(0.0);
         assert!(rt.find("widget-root").is_some());
-        assert!(rt.find("widget-5H").is_some());
-        assert!(rt.find("widget-S").is_some());
-        assert!(rt.find("widget-M").is_some());
+        assert!(rt.find("widget-CPU").is_some());
+        assert!(rt.find("widget-RAM").is_some());
+        assert!(rt.find("widget-SSD").is_some());
         assert!(rt.find("widget-placeholder").is_none());
         assert!(rt.find("widget-title").is_none());
     }
 
     #[test]
-    fn pressing_the_pill_calls_on_open() {
+    fn pressing_the_pill_calls_on_press() {
         let pressed = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let flag = pressed.clone();
         let state = WidgetState {
             title: None,
-            entries: vec![Entry { badge: "5H".into(), value: "13 %".into(), severity: Severity::Ok }],
+            entries: vec![Entry {
+                badge: "CPU".into(),
+                value: "13 %".into(),
+                severity: Severity::Ok,
+            }],
             placeholder: None,
             dark: false,
             on_press: Some(Arc::new(move || {
@@ -198,7 +231,10 @@ mod tests {
         for _ in 0..4 {
             rt.frame(1.0 / 60.0);
         }
-        assert!(pressed.load(std::sync::atomic::Ordering::Relaxed), "clicking the pill opens the panel");
+        assert!(
+            pressed.load(std::sync::atomic::Ordering::Relaxed),
+            "clicking the pill opens the panel"
+        );
     }
 
     #[test]
@@ -214,21 +250,30 @@ mod tests {
         let mut rt = Runtime::new(state, view, (160.0, WIDGET_HEIGHT), Env::new(true, 1.0));
         rt.frame(0.0);
         assert!(rt.find("widget-placeholder").is_some());
-        assert!(rt.find("widget-5H").is_none());
+        assert!(rt.find("widget-CPU").is_none());
     }
 
     #[test]
     fn renders_title_when_set() {
         let state = WidgetState {
-            title: Some("Go".into()),
-            entries: vec![Entry { badge: "5H".into(), value: "13 %".into(), severity: Severity::Ok }],
+            title: Some("SYS".into()),
+            entries: vec![Entry {
+                badge: "CPU".into(),
+                value: "13 %".into(),
+                severity: Severity::Ok,
+            }],
             ..WidgetState::default()
         };
         let mut rt = Runtime::new(state, view, (260.0, WIDGET_HEIGHT), Env::new(false, 1.0));
         rt.frame(0.0);
         assert!(rt.find("widget-title").is_some());
 
-        let mut rt = Runtime::new(WidgetState::default(), view, (260.0, WIDGET_HEIGHT), Env::new(false, 1.0));
+        let mut rt = Runtime::new(
+            WidgetState::default(),
+            view,
+            (260.0, WIDGET_HEIGHT),
+            Env::new(false, 1.0),
+        );
         rt.frame(0.0);
         assert!(rt.find("widget-title").is_none());
     }
@@ -239,12 +284,24 @@ mod tests {
         // near-white on a dark one, with no coloured background.
         let ok_light = value_color(Severity::Ok, false);
         let ok_dark = value_color(Severity::Ok, true);
-        assert!(ok_light.r < 0.2 && ok_light.g < 0.2, "dark text on a light bar");
-        assert!(ok_dark.r > 0.9 && ok_dark.g > 0.9, "light text on a dark bar");
+        assert!(
+            ok_light.r < 0.2 && ok_light.g < 0.2,
+            "dark text on a light bar"
+        );
+        assert!(
+            ok_dark.r > 0.9 && ok_dark.g > 0.9,
+            "light text on a dark bar"
+        );
         let muted_light = muted_text(false);
         let muted_dark = muted_text(true);
-        assert!(muted_light.r < 0.5 && muted_light.r > ok_light.r, "grey labels darker than the values");
-        assert!(muted_dark.r > 0.6 && muted_dark.r < ok_dark.r, "grey labels lighter than the values");
+        assert!(
+            muted_light.r < 0.5 && muted_light.r > ok_light.r,
+            "grey labels darker than the values"
+        );
+        assert!(
+            muted_dark.r > 0.6 && muted_dark.r < ok_dark.r,
+            "grey labels lighter than the values"
+        );
 
         // A warning keeps the neutral ink; only a reached limit turns red, readable on both bars.
         assert_eq!(value_color(Severity::Warn, false), ok_light);

@@ -7,7 +7,7 @@
 pub fn visible_on(display: Option<(i32, i32, i32, i32)>) -> bool {
     use windows_sys::Win32::Foundation::{HWND, POINT, RECT};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GA_ROOT, FindWindowExW, GetAncestor, GetWindowRect, IsWindowVisible, WindowFromPoint,
+        FindWindowExW, GA_ROOT, GetAncestor, GetWindowRect, IsWindowVisible, WindowFromPoint,
     };
 
     fn intersects(r: RECT, d: (i32, i32, i32, i32)) -> bool {
@@ -21,7 +21,12 @@ pub fn visible_on(display: Option<(i32, i32, i32, i32)>) -> bool {
     #[allow(unsafe_code)]
     unsafe fn taskbar_exposed(tray: HWND, display: Option<(i32, i32, i32, i32)>) -> bool {
         unsafe {
-            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
             if GetWindowRect(tray, &mut rect) == 0 || IsWindowVisible(tray) == 0 {
                 return false;
             }
@@ -33,7 +38,10 @@ pub fn visible_on(display: Option<(i32, i32, i32, i32)>) -> bool {
             if rect.right <= rect.left || rect.bottom <= rect.top {
                 return false;
             }
-            let probe = POINT { x: (rect.left + rect.right) / 2, y: (rect.top + rect.bottom) / 2 };
+            let probe = POINT {
+                x: (rect.left + rect.right) / 2,
+                y: (rect.top + rect.bottom) / 2,
+            };
             let hit = WindowFromPoint(probe);
             if hit.is_null() {
                 return false;
@@ -47,7 +55,10 @@ pub fn visible_on(display: Option<(i32, i32, i32, i32)>) -> bool {
     // read the handles and output structs passed to them.
     unsafe {
         for class_name in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
-            let class: Vec<u16> = class_name.encode_utf16().chain(std::iter::once(0)).collect();
+            let class: Vec<u16> = class_name
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
             let mut hwnd = FindWindowExW(
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -58,12 +69,7 @@ pub fn visible_on(display: Option<(i32, i32, i32, i32)>) -> bool {
                 if taskbar_exposed(hwnd, display) {
                     return true;
                 }
-                hwnd = FindWindowExW(
-                    std::ptr::null_mut(),
-                    hwnd,
-                    class.as_ptr(),
-                    std::ptr::null(),
-                );
+                hwnd = FindWindowExW(std::ptr::null_mut(), hwnd, class.as_ptr(), std::ptr::null());
             }
         }
         false
@@ -227,7 +233,12 @@ pub fn foreign_taskbar_intervals(
             if pid == search.shell_pid || pid == search.own_pid {
                 return 1;
             }
-            let mut rect = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            let mut rect = RECT {
+                left: 0,
+                top: 0,
+                right: 0,
+                bottom: 0,
+            };
             if GetWindowRect(hwnd, &mut rect) == 0 || rect.right - rect.left <= 4 {
                 return 1;
             }
@@ -244,7 +255,10 @@ pub fn foreign_taskbar_intervals(
     // live `Search`, and the window handles stay valid for the calls.
     unsafe {
         for class_name in ["Shell_TrayWnd", "Shell_SecondaryTrayWnd"] {
-            let class: Vec<u16> = class_name.encode_utf16().chain(std::iter::once(0)).collect();
+            let class: Vec<u16> = class_name
+                .encode_utf16()
+                .chain(std::iter::once(0))
+                .collect();
             let mut taskbar = FindWindowExW(
                 std::ptr::null_mut(),
                 std::ptr::null_mut(),
@@ -252,7 +266,12 @@ pub fn foreign_taskbar_intervals(
                 std::ptr::null(),
             );
             while !taskbar.is_null() {
-                let mut bar = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                let mut bar = RECT {
+                    left: 0,
+                    top: 0,
+                    right: 0,
+                    bottom: 0,
+                };
                 let horizontal = GetWindowRect(taskbar, &mut bar) != 0
                     && bar.right - bar.left > bar.bottom - bar.top;
                 if horizontal
@@ -271,11 +290,7 @@ pub fn foreign_taskbar_intervals(
                         band_bottom: band.1,
                         out: Vec::new(),
                     };
-                    EnumChildWindows(
-                        taskbar,
-                        Some(visit),
-                        (&mut search as *mut Search) as LPARAM,
-                    );
+                    EnumChildWindows(taskbar, Some(visit), (&mut search as *mut Search) as LPARAM);
                     out.extend(search.out);
                 }
                 taskbar = FindWindowExW(
@@ -345,16 +360,35 @@ pub fn debug_probe() {
     unsafe {
         let tray = FindWindowW(class.as_ptr(), std::ptr::null());
         println!("tray hwnd={tray:?} visible={}", IsWindowVisible(tray));
-        let mut r = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        let mut r = RECT {
+            left: 0,
+            top: 0,
+            right: 0,
+            bottom: 0,
+        };
         GetWindowRect(tray, &mut r);
-        println!("tray rect={},{},{},{} center=({},{})", r.left, r.top, r.right, r.bottom, (r.left + r.right) / 2, (r.top + r.bottom) / 2);
-        let p = POINT { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2 };
+        println!(
+            "tray rect={},{},{},{} center=({},{})",
+            r.left,
+            r.top,
+            r.right,
+            r.bottom,
+            (r.left + r.right) / 2,
+            (r.top + r.bottom) / 2
+        );
+        let p = POINT {
+            x: (r.left + r.right) / 2,
+            y: (r.top + r.bottom) / 2,
+        };
         let hit = WindowFromPoint(p);
         let mut cls = [0u16; 128];
         let n = GetClassNameW(hit, cls.as_mut_ptr(), 128);
         let name = String::from_utf16_lossy(&cls[..n.max(0) as usize]);
         println!("hit={hit:?} class={name:?}");
-        println!("visible_on(Some(0,0,1920,1080))={}", visible_on(Some((0, 0, 1920, 1080))));
+        println!(
+            "visible_on(Some(0,0,1920,1080))={}",
+            visible_on(Some((0, 0, 1920, 1080)))
+        );
         println!("visible_on(None)={}", visible_on(None));
     }
 }

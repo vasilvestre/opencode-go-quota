@@ -92,8 +92,17 @@ impl TaskbarWidget {
             dark: false,
             origin: None,
         }));
-        spawn_keeper(handle.clone(), shared.clone(), options.name, options.refresh_ms);
-        TaskbarWidget { handle, shared, options }
+        spawn_keeper(
+            handle.clone(),
+            shared.clone(),
+            options.name,
+            options.refresh_ms,
+        );
+        TaskbarWidget {
+            handle,
+            shared,
+            options,
+        }
     }
 
     /// Turns the widget on or off. Turning it off hides it right away.
@@ -109,7 +118,10 @@ impl TaskbarWidget {
     }
 
     pub fn enabled(&self) -> bool {
-        self.shared.lock().unwrap_or_else(|e| e.into_inner()).enabled
+        self.shared
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .enabled
     }
 
     /// Where the last `present` placed the widget, in display-local points. `None` before the
@@ -123,7 +135,7 @@ impl TaskbarWidget {
     pub fn present(&self, display: &DisplayGeometry, offset_x: f32, mut state: WidgetState) {
         let (mut x, y) = widget_origin(display, self.options.height, offset_x);
         let target = match &display.native {
-            Some(id) => DisplayTarget::Native(id.clone()),
+            Some(id) => DisplayTarget::Native(*id),
             None => DisplayTarget::Primary,
         };
         let scale = display.scale;
@@ -133,10 +145,10 @@ impl TaskbarWidget {
             display.size_w.round() as i32,
             display.size_h.round() as i32,
         );
-        let vertical_taskbar = display.work_x > display.pos_x + 4.0
-            && display.work_w < display.size_w - 4.0;
+        let vertical_taskbar =
+            display.work_x > display.pos_x + 4.0 && display.work_w < display.size_w - 4.0;
         if !vertical_taskbar {
-            // Keep clear of other programs' taskbar widgets (TraySense, BatteryHub...).
+            // Keep clear of other programs' taskbar widgets.
             let band_top = (display.pos_y + y as f64 * scale).round() as i32;
             let band_bottom = band_top + (self.options.height as f64 * scale).round() as i32;
             let occupied = win::foreign_taskbar_intervals(display_rect, (band_top, band_bottom));
@@ -214,48 +226,52 @@ fn spawn_keeper(
     name: &'static str,
     refresh_ms: u64,
 ) {
-    let _ = std::thread::Builder::new().name("anytaskbar-keeper".into()).spawn(move || {
-        let mut widget_hwnd: Option<isize> = None;
-        loop {
-            std::thread::sleep(Duration::from_millis(refresh_ms));
-            // Decide under the lock, then act outside it: `raise_topmost` sends a message to the
-            // UI thread, which takes this same lock in `present`, so holding it would deadlock.
-            let plan = {
-                let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
-                if !state.enabled {
-                    None
-                } else {
-                    let visible = win::visible_on(state.display);
-                    let dark_update = if visible
-                        && let Some(sample) = state.sample
-                        && let Some(dark) =
-                            win::region_is_dark(sample.0, sample.1, sample.2, sample.3)
-                        && state.dark != dark
-                    {
-                        state.dark = dark;
-                        Some(dark)
-                    } else {
+    let _ = std::thread::Builder::new()
+        .name("anytaskbar-keeper".into())
+        .spawn(move || {
+            let mut widget_hwnd: Option<isize> = None;
+            loop {
+                std::thread::sleep(Duration::from_millis(refresh_ms));
+                // Decide under the lock, then act outside it: `raise_topmost` sends a message to the
+                // UI thread, which takes this same lock in `present`, so holding it would deadlock.
+                let plan = {
+                    let mut state = shared.lock().unwrap_or_else(|e| e.into_inner());
+                    if !state.enabled {
                         None
-                    };
-                    Some((visible, dark_update))
+                    } else {
+                        let visible = win::visible_on(state.display);
+                        let dark_update = if visible
+                            && let Some(sample) = state.sample
+                            && let Some(dark) =
+                                win::region_is_dark(sample.0, sample.1, sample.2, sample.3)
+                            && state.dark != dark
+                        {
+                            state.dark = dark;
+                            Some(dark)
+                        } else {
+                            None
+                        };
+                        Some((visible, dark_update))
+                    }
+                };
+                let Some((visible, dark_update)) = plan else {
+                    continue;
+                };
+                if let Some(dark) = dark_update {
+                    handle.update(move |w, _| w.dark = dark);
                 }
-            };
-            let Some((visible, dark_update)) = plan else { continue };
-            if let Some(dark) = dark_update {
-                handle.update(move |w, _| w.dark = dark);
+                if !visible {
+                    handle.hide();
+                    continue;
+                }
+                handle.show();
+                // Rune's show() is a no-op while the overlay is already visible, so Explorer's
+                // taskbar can end up above it (notably on secondary taskbars). Re-raise ourselves.
+                let found = match widget_hwnd {
+                    Some(hwnd) if win::raise_topmost(hwnd) => Some(hwnd),
+                    _ => win::find_own_window(name).filter(|&hwnd| win::raise_topmost(hwnd)),
+                };
+                widget_hwnd = found;
             }
-            if !visible {
-                handle.hide();
-                continue;
-            }
-            handle.show();
-            // Rune's show() is a no-op while the overlay is already visible, so Explorer's
-            // taskbar can end up above it (notably on secondary taskbars). Re-raise ourselves.
-            let found = match widget_hwnd {
-                Some(hwnd) if win::raise_topmost(hwnd) => Some(hwnd),
-                _ => win::find_own_window(name).filter(|&hwnd| win::raise_topmost(hwnd)),
-            };
-            widget_hwnd = found;
-        }
-    });
+        });
 }

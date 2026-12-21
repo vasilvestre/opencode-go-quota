@@ -64,17 +64,24 @@ fn widget_origin_stays_inside_the_taskbar_band() {
 
             if side != 2 {
                 // Bottom taskbars put the widget horizontally at the requested offset.
-                prop_assert_eq!(x, offset_x.max(0.0) as f64, "x={x} offset_x={offset_x} side={side}");
+                prop_assert_eq!(
+                    x,
+                    offset_x.max(0.0) as f64,
+                    "x={x} offset_x={offset_x} side={side}"
+                );
                 // The widget is centred in the bottom band, in physical pixels.
                 let centre = y * scale + h / 2.0;
-                let expected = (display.work_y - display.pos_y) + display.work_h + (display.size_h - display.work_h) / 2.0;
+                let expected = (display.work_y - display.pos_y)
+                    + display.work_h
+                    + (display.size_h - display.work_h) / 2.0;
                 prop_assert!(
                     (centre - expected).abs() <= EPS,
                     "bottom centre={centre} expected={expected} y={y} scale={scale}"
                 );
             } else {
                 // The widget sits just right of the vertical taskbar and is centred in the work area.
-                let expected_x = (display.work_x - display.pos_x) / scale + 8.0 + offset_x.max(0.0) as f64;
+                let expected_x =
+                    (display.work_x - display.pos_x) / scale + 8.0 + offset_x.max(0.0) as f64;
                 prop_assert!(
                     (x - expected_x).abs() <= EPS,
                     "left x={x} expected_x={expected_x} offset_x={offset_x}"

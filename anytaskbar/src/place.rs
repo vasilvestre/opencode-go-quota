@@ -72,12 +72,15 @@ mod tests {
     fn avoid_overlaps_clears_other_taskbar_widgets() {
         // Clear of everything: unchanged.
         assert_eq!(avoid_overlaps(12.0, 180.0, &[(400, 600)], 8.0), 12.0);
-        // Starting inside a TraySense-like interval: right after it plus the gap.
+        // Starting inside another widget's interval: right after it plus the gap.
         assert_eq!(avoid_overlaps(36.0, 180.0, &[(10, 305)], 8.0), 313.0);
         // A desired position that only extends into the next widget is moved after it.
         assert_eq!(avoid_overlaps(100.0, 180.0, &[(150, 300)], 8.0), 308.0);
         // Chained widgets: after the last one that still overlaps.
-        assert_eq!(avoid_overlaps(0.0, 100.0, &[(50, 120), (130, 200)], 8.0), 208.0);
+        assert_eq!(
+            avoid_overlaps(0.0, 100.0, &[(50, 120), (130, 200)], 8.0),
+            208.0
+        );
         // Already clear on the right: unchanged.
         assert_eq!(avoid_overlaps(340.0, 180.0, &[(10, 305)], 8.0), 340.0);
     }
@@ -117,7 +120,10 @@ mod tests {
         let (x, y) = widget_origin(&second, 30.0, 12.0);
         assert_eq!(x, 12.0);
         let expected = (1392.0 + (48.0 - 30.0 * 1.25) / 2.0) / 1.25;
-        assert!((y - expected as f32).abs() < 0.01, "y={y} expected={expected}");
+        assert!(
+            (y - expected as f32).abs() < 0.01,
+            "y={y} expected={expected}"
+        );
 
         // Top taskbar: work area starts 40 px below the display top (scale 1).
         let top = DisplayGeometry {

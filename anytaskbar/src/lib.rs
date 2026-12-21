@@ -3,6 +3,8 @@
 //! interactive, tracks whether the taskbar is on screen, adapts its text contrast to a light or
 //! dark taskbar, and keeps itself above Explorer.
 
+pub use rune;
+
 mod host;
 mod model;
 mod place;
