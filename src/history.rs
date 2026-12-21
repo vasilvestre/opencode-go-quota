@@ -131,6 +131,12 @@ pub struct AlertMark {
 }
 
 pub fn data_dir() -> PathBuf {
+    if cfg!(test) {
+        // Unit tests save settings and history, so keep them off the user's real files.
+        return std::env::temp_dir()
+            .join("opencode-go-quota-test")
+            .join(std::process::id().to_string());
+    }
     if cfg!(windows) {
         if let Some(base) = std::env::var_os("LOCALAPPDATA") {
             return PathBuf::from(base).join("opencode-go-quota");
