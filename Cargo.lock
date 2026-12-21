@@ -14,7 +14,7 @@ dependencies = [
 [[package]]
 name = "anytaskbar"
 version = "0.1.0"
-source = "git+https://github.com/vasilvestre/anytaskbar?rev=c721da42be147f0eaf78c8a3e67fa0957cd6161b#c721da42be147f0eaf78c8a3e67fa0957cd6161b"
+source = "git+https://github.com/vasilvestre/anytaskbar?rev=66aa83692e07eb4356c9c158a0621b05af459d4b#66aa83692e07eb4356c9c158a0621b05af459d4b"
 dependencies = [
  "rune",
  "windows-sys 0.61.2",
@@ -391,7 +391,7 @@ dependencies = [
 [[package]]
 name = "opencode-quota-core"
 version = "0.2.0"
-source = "git+https://github.com/vasilvestre/anytaskbar?rev=c721da42be147f0eaf78c8a3e67fa0957cd6161b#c721da42be147f0eaf78c8a3e67fa0957cd6161b"
+source = "git+https://github.com/vasilvestre/anytaskbar?rev=66aa83692e07eb4356c9c158a0621b05af459d4b#66aa83692e07eb4356c9c158a0621b05af459d4b"
 dependencies = [
  "chrono",
  "rusqlite",

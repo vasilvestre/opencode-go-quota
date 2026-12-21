@@ -12,8 +12,8 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "311cae719ff747
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
-anytaskbar = { git = "https://github.com/vasilvestre/anytaskbar", rev = "c721da42be147f0eaf78c8a3e67fa0957cd6161b" }
-opencode-quota-core = { git = "https://github.com/vasilvestre/anytaskbar", rev = "c721da42be147f0eaf78c8a3e67fa0957cd6161b" }
+anytaskbar = { git = "https://github.com/vasilvestre/anytaskbar", rev = "66aa83692e07eb4356c9c158a0621b05af459d4b" }
+opencode-quota-core = { git = "https://github.com/vasilvestre/anytaskbar", rev = "66aa83692e07eb4356c9c158a0621b05af459d4b" }
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [

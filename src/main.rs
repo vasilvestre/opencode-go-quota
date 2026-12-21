@@ -4,6 +4,7 @@
 
 //! OpenCode Go quota tray app, built with the Rune UI framework.
 
+mod applet;
 mod history;
 mod i18n;
 mod icon;
@@ -335,16 +336,18 @@ fn build_menu(
     items.push(TrayItem::action("open", t(lang, "Ouvrir le panneau", "Open panel")));
     items.push(TrayItem::action("refresh", t(lang, "Actualiser", "Refresh")));
     items.push(TrayItem::Separator);
-    items.push(TrayItem::submenu(
-        t(lang, "Widget sur la barre des tâches", "Taskbar widget"),
-        vec![
-            TrayItem::check("widget", t(lang, "Afficher le widget", "Show widget"), settings.taskbar_widget),
-            TrayItem::Separator,
-            TrayItem::action("widget:left", t(lang, "Déplacer à gauche", "Move left")),
-            TrayItem::action("widget:right", t(lang, "Déplacer à droite", "Move right")),
-            TrayItem::action("widget:reset", t(lang, "Position par défaut", "Reset position")),
-        ],
-    ));
+    if cfg!(not(target_os = "linux")) {
+        items.push(TrayItem::submenu(
+            t(lang, "Widget sur la barre des tâches", "Taskbar widget"),
+            vec![
+                TrayItem::check("widget", t(lang, "Afficher le widget", "Show widget"), settings.taskbar_widget),
+                TrayItem::Separator,
+                TrayItem::action("widget:left", t(lang, "Déplacer à gauche", "Move left")),
+                TrayItem::action("widget:right", t(lang, "Déplacer à droite", "Move right")),
+                TrayItem::action("widget:reset", t(lang, "Position par défaut", "Reset position")),
+            ],
+        ));
+    }
     items.push(TrayItem::check(
         "alerts",
         t(lang, "Alertes Windows", "Windows alerts"),
@@ -621,6 +624,11 @@ fn main() {
     #[cfg(all(windows, not(debug_assertions)))]
     attach_parent_console();
 
+    if applet::is_applet() {
+        applet::run();
+        return;
+    }
+
     if std::env::args().any(|a| a == "--probe") {
         anytaskbar::debug_probe();
         return;
@@ -656,7 +664,9 @@ fn main() {
         ..AppSpec::new("OpenCode Go", PANEL_SIZE, init, view::view)
     });
     let handle = app.handle();
-    let widget_handle = if headless {
+    // On Linux the panel applet mode draws the widget inside the COSMIC panel; the standalone
+    // app only keeps the tray icon and its panel window.
+    let widget_handle = if headless || cfg!(target_os = "linux") {
         None
     } else {
         Some(anytaskbar::TaskbarWidget::install(&mut app, anytaskbar::TaskbarOptions::default()))
@@ -704,6 +714,12 @@ fn main() {
                     sync_widget(s);
                     sync_menu(s);
                 });
+            }
+        })
+        .on_open_args(|s: &mut State, launch: rune::LaunchArgs, _tx: &mut Tx| {
+            if launch.args.iter().any(|arg| arg == "--open") {
+                log_info("open_panel (open args)");
+                open_panel(s);
             }
         })
         .keep_running()
@@ -888,44 +904,46 @@ fn widget_severity(severity: Severity) -> anytaskbar::Severity {
     }
 }
 
-fn build_widget_state(s: &State) -> anytaskbar::WidgetState {
-    let flags = s.settings.tray_flags();
-    let lang = state_lang(s);
+/// Builds the shared anytaskbar widget state from the quota data. Used by the desktop widget
+/// and by the COSMIC panel applet.
+pub(crate) fn make_widget_state(
+    usage: Option<&Usage>,
+    error: Option<&str>,
+    settings: &Settings,
+    lang: Lang,
+    on_press: Option<anytaskbar::OnPress>,
+) -> anytaskbar::WidgetState {
+    let flags = settings.tray_flags();
     let mut entries = Vec::new();
     let mut placeholder: Option<&'static str> = None;
-    match &s.usage {
-        Some(usage) if s.error.is_none() => {
-            let meters = [
-                (&usage.rolling, Window::Rolling),
-                (&usage.weekly, Window::Weekly),
-                (&usage.monthly, Window::Monthly),
-            ];
-            for (i, (meter, window)) in meters.iter().enumerate() {
-                if !flags[i] {
-                    continue;
-                }
-                let used = if meter.rate_limited() { 100 } else { meter.used() };
-                let severity = Severity::for_percent(
-                    used,
-                    meter.rate_limited(),
-                    s.settings.warn_at,
-                    s.settings.critical_at,
-                );
-                entries.push(anytaskbar::Entry {
-                    badge: window_badge(lang, *window).to_string(),
-                    value: format!("{} %", used),
-                    severity: widget_severity(severity),
-                });
+    if error.is_some() {
+        placeholder = Some("indisponible");
+    } else if let Some(usage) = usage {
+        let meters = [
+            (&usage.rolling, Window::Rolling),
+            (&usage.weekly, Window::Weekly),
+            (&usage.monthly, Window::Monthly),
+        ];
+        for (i, (meter, window)) in meters.iter().enumerate() {
+            if !flags[i] {
+                continue;
             }
+            let used = if meter.rate_limited() { 100 } else { meter.used() };
+            let severity = Severity::for_percent(
+                used,
+                meter.rate_limited(),
+                settings.warn_at,
+                settings.critical_at,
+            );
+            entries.push(anytaskbar::Entry {
+                badge: window_badge(lang, *window).to_string(),
+                value: format!("{} %", used),
+                severity: widget_severity(severity),
+            });
         }
-        _ if s.error.is_some() => placeholder = Some("indisponible"),
-        _ => placeholder = Some("chargement…"),
+    } else {
+        placeholder = Some("chargement…");
     }
-    let on_press: Option<anytaskbar::OnPress> = s.app_handle.clone().map(|handle| {
-        Arc::new(move || {
-            handle.update(|s: &mut State, _: &mut Tx| open_panel_from_widget(s));
-        }) as anytaskbar::OnPress
-    });
     let placeholder = placeholder.map(|key| match key {
         "indisponible" => t(lang, "indisponible", "unavailable").to_string(),
         _ => t(lang, "chargement…", "loading…").to_string(),
@@ -938,6 +956,16 @@ fn build_widget_state(s: &State) -> anytaskbar::WidgetState {
         on_press,
         press_label: Some(t(lang, "Ouvrir OpenCode Go", "Open OpenCode Go").to_string()),
     }
+}
+
+fn build_widget_state(s: &State) -> anytaskbar::WidgetState {
+    let lang = state_lang(s);
+    let on_press: Option<anytaskbar::OnPress> = s.app_handle.clone().map(|handle| {
+        Arc::new(move || {
+            handle.update(|s: &mut State, _: &mut Tx| open_panel_from_widget(s));
+        }) as anytaskbar::OnPress
+    });
+    make_widget_state(s.usage.as_ref(), s.error.as_deref(), &s.settings, lang, on_press)
 }
 
 /// Moves, updates and shows/hides the taskbar widget from the current state.
@@ -1525,7 +1553,9 @@ mod tests {
 
         assert!(!is_checked(find_item(&menu, "alerts").unwrap()));
         assert!(is_checked(find_item(&menu, "login").unwrap()));
-        assert!(is_checked(find_item(&menu, "widget").unwrap()));
+        if cfg!(not(target_os = "linux")) {
+            assert!(is_checked(find_item(&menu, "widget").unwrap()));
+        }
 
         assert!(is_checked(find_item(&menu, "theme:dark").unwrap()));
         assert!(!is_checked(find_item(&menu, "theme:light").unwrap()));
@@ -1654,10 +1684,12 @@ mod tests {
         assert_eq!(s.settings.widget_offset_x, 60);
         crate::move_widget(&mut s, -1000);
         assert_eq!(s.settings.widget_offset_x, 0);
-        let menu = build_menu(Some(&demo_usage()), &s.settings, &[], None, Lang::Fr);
-        assert!(matches!(find_item(&menu, "widget:left"), Some(TrayItem::Action { .. })));
-        assert!(matches!(find_item(&menu, "widget:right"), Some(TrayItem::Action { .. })));
-        assert!(matches!(find_item(&menu, "widget:reset"), Some(TrayItem::Action { .. })));
+        if cfg!(not(target_os = "linux")) {
+            let menu = build_menu(Some(&demo_usage()), &s.settings, &[], None, Lang::Fr);
+            assert!(matches!(find_item(&menu, "widget:left"), Some(TrayItem::Action { .. })));
+            assert!(matches!(find_item(&menu, "widget:right"), Some(TrayItem::Action { .. })));
+            assert!(matches!(find_item(&menu, "widget:reset"), Some(TrayItem::Action { .. })));
+        }
     }
 
     #[test]

@@ -1,0 +1,12 @@
+[Desktop Entry]
+Name=OpenCode Go Quota
+Comment=Show OpenCode Go quota in the COSMIC panel
+Exec=opencode-go-quota --applet
+Terminal=false
+Type=Application
+StartupNotify=false
+Icon=utilities-system-monitor
+Categories=COSMIC;Utility;
+Keywords=OpenCode;OpenCode Go;Quota;Usage;COSMIC;Panel;Applet;
+NoDisplay=true
+X-CosmicApplet=true
