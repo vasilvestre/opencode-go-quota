@@ -16,14 +16,33 @@ use crate::i18n;
 use crate::make_widget_state;
 
 /// Whether this process was started as a COSMIC panel applet.
+///
+/// Checks the argument only: the panel's environment variables are inherited by child
+/// processes, so `--open` spawned from the applet must not be mistaken for another applet.
 pub fn is_applet() -> bool {
-    std::env::args().any(|arg| arg == "--applet") || std::env::var_os("COSMIC_PANEL_SIZE").is_some()
+    std::env::args().any(|arg| arg == "--applet")
 }
 
 fn open_panel_pressed() -> OnPress {
     Arc::new(|| {
         if let Ok(exe) = std::env::current_exe() {
-            let _ = std::process::Command::new(exe).arg("--open").spawn();
+            let mut command = std::process::Command::new(exe);
+            command.arg("--open");
+            // The panel's compositor socket and settings belong to the applet, not the standalone app.
+            for key in [
+                "WAYLAND_SOCKET",
+                "COSMIC_PANEL_NAME",
+                "COSMIC_PANEL_OUTPUT",
+                "COSMIC_PANEL_SPACING",
+                "COSMIC_PANEL_ANCHOR",
+                "COSMIC_PANEL_BACKGROUND",
+                "COSMIC_PANEL_PADDING_OVERLAP",
+                "COSMIC_PANEL_SIZE",
+                "X_MINIMIZE_APPLET",
+            ] {
+                command.env_remove(key);
+            }
+            let _ = command.spawn();
         }
     })
 }
