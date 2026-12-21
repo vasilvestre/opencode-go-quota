@@ -7,7 +7,7 @@ edition = "2024"
 hot = ["rune/hot"]
 
 [workspace]
-members = ["anytaskbar", "quota-core"]
+members = ["quota-core"]
 resolver = "3"
 
 [dependencies]
@@ -16,7 +16,7 @@ rune-notify = { git = "https://github.com/anomalyco/rune", rev = "311cae719ff747
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 chrono = "0.4"
-anytaskbar = { path = "anytaskbar" }
+anytaskbar = { git = "https://github.com/vasilvestre/anytaskbar", rev = "603a2d5c556509930da13f98af4ea541e3517b7f" }
 opencode-quota-core = { path = "quota-core" }
 
 [target.'cfg(windows)'.dependencies]

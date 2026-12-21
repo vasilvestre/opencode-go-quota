@@ -60,17 +60,17 @@ You can also flip the "Launch at login" switch in the panel.
 
 ## Repository layout
 
-The repository is a Cargo workspace with three packages:
+The repository is a Cargo workspace with two packages and one external crate:
 
-- `anytaskbar/`: the Windows taskbar widget. It owns the transparent overlay, its placement, the light and dark contrast and the thread that keeps it above Explorer.
+- The root (`src/`): the tray app, which brings the quota core and the Rune interface together.
 - `quota-core/`: the core without a user interface, with the usage API call (`api`) and the local key lookup (`creds`).
-- The root (`src/`): the tray app, which brings the two packages and the Rune interface together.
+- `anytaskbar`: the Windows taskbar widget, a separate crate at `vasilvestre/anytaskbar`. It owns the transparent overlay, its placement, the light and dark contrast, the overlap avoidance and the thread that keeps it above Explorer. The app depends on it by git revision until a tag exists.
 
-`cargo test` at the root tests the app. `cargo test --workspace` also tests the two packages.
+`cargo test` at the root tests the app. `cargo test --workspace` also tests `quota-core`. The `anytaskbar` tests run in its own repository with `cargo test`.
 
 ## Property tests (tear)
 
-The property tests use the [tear](https://github.com/anomalyco/tear) library (`tear-pbt`). It is declared as a dev-dependency in the root `Cargo.toml` and in `anytaskbar/Cargo.toml`, on the GitHub tag `v0.4.0`. The first `cargo test` downloads the dependency from GitHub.
+The property tests use the [tear](https://github.com/anomalyco/tear) library (`tear-pbt`). It is declared as a dev-dependency in the root `Cargo.toml` and in the `anytaskbar` repository, on the GitHub tag `v0.4.0`. The first `cargo test` downloads the dependency from GitHub.
 
 A property generates varied inputs, often near the bounds, checks a rule on every input and shrinks a failure to the smallest input that still fails. Everything runs through `cargo test`: you need no other tool.
 
@@ -78,7 +78,7 @@ Rules checked:
 
 - `src/icon.rs`: `choose_window` picks an enabled and fullest window, and a `rate-limited` window always wins. `Severity::for_percent` ranks the used percentage and never drops when the percentage rises.
 - `src/history.rs`: `History::prune` keeps exactly the samples dated at or after the retention limit, in order, and a second `prune` changes nothing. `Settings::tray_flags` always returns at least one window.
-- `anytaskbar/tests/props.rs`: `widget_origin` centres the widget in the taskbar band at the bottom, at the top and on the left, at scales from 1 to 2, and keeps it on the screen. The top taskbar property found a bug: that branch returned `y` without dividing it by the scale. It is fixed in `anytaskbar/src/place.rs`.
+- In the `anytaskbar` repository (`tests/props.rs`): `widget_origin` centres the widget in the taskbar band at the bottom, at the top and on the left, at scales from 1 to 2, and keeps it on the screen. The top taskbar property found a bug: that branch returned `y` without dividing it by the scale. It is fixed in its `src/place.rs`.
 
 Options through environment variables (Bash syntax from WSL):
 
@@ -93,7 +93,9 @@ A failure is saved in `.tear-failures/` (ignored by Git) and replayed first on t
 Example: run the placement property and see the labels.
 
 ```bash
-PBT_STATS=1 cargo test -p anytaskbar --test props widget_origin_stays_inside_the_taskbar_band -- --exact --nocapture
+git clone https://github.com/vasilvestre/anytaskbar /tmp/anytaskbar
+cd /tmp/anytaskbar
+PBT_STATS=1 cargo test --test props widget_origin_stays_inside_the_taskbar_band -- --exact --nocapture
 ```
 
 Output (the percentages vary with the seed):
