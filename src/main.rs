@@ -4,6 +4,7 @@
 
 //! OpenCode Go quota tray app, built with the Rune UI framework.
 
+#[cfg(target_os = "linux")]
 mod applet;
 mod history;
 mod i18n;
@@ -16,15 +17,15 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::{DateTime, Local, Utc};
+use history::{AlertMark, AlertState, AlignX, AlignY, History, Sample, Settings, ThemeMode};
+use i18n::{Lang, t, window_badge};
+use icon::{Severity, Window};
 use opencode_quota_core::api::{FetchError, Meter, Usage};
 use rune::{
     App, AppHandle, AppSpec, NativeDisplayId, Tray, TrayEvent, TrayItem, TraySpec, Tx,
     WindowOptions,
 };
 use rune_notify::{Identity, Notification};
-use history::{AlignX, AlignY, AlertMark, AlertState, History, Sample, Settings, ThemeMode};
-use i18n::{Lang, t, window_badge};
-use icon::{Severity, Window};
 
 const APP_ID: &str = "dev.vasilvestre.opencode-go-quota";
 const PANEL_SIZE: (f32, f32) = (360.0, 652.0);
@@ -80,7 +81,11 @@ impl DisplayInfo {
         } else {
             format!("Écran {}", index + 1)
         };
-        let number = if digits.is_empty() { None } else { Some(digits) };
+        let number = if digits.is_empty() {
+            None
+        } else {
+            Some(digits)
+        };
         DisplayInfo {
             key,
             label,
@@ -142,9 +147,21 @@ fn demo_usage() -> Usage {
     let weekly = now + chrono::Duration::days(2) + chrono::Duration::hours(4);
     let monthly = now + chrono::Duration::days(12);
     Usage {
-        rolling: Meter { status: "ok".into(), percent: 31, resets_at: rolling.to_rfc3339() },
-        weekly: Meter { status: "ok".into(), percent: 58, resets_at: weekly.to_rfc3339() },
-        monthly: Meter { status: "ok".into(), percent: 63, resets_at: monthly.to_rfc3339() },
+        rolling: Meter {
+            status: "ok".into(),
+            percent: 31,
+            resets_at: rolling.to_rfc3339(),
+        },
+        weekly: Meter {
+            status: "ok".into(),
+            percent: 58,
+            resets_at: weekly.to_rfc3339(),
+        },
+        monthly: Meter {
+            status: "ok".into(),
+            percent: 63,
+            resets_at: monthly.to_rfc3339(),
+        },
     }
 }
 
@@ -168,9 +185,54 @@ fn scene_loaded(s: &mut State) {
 
 fn fake_displays() -> Vec<DisplayInfo> {
     vec![
-        DisplayInfo { key: r"\\.\DISPLAY1".into(), label: "Principal".into(), number: None, primary: true, pos_x: 0.0, pos_y: 0.0, size_w: 1920.0, size_h: 1080.0, work_x: 0.0, work_y: 0.0, work_w: 1920.0, work_h: 1032.0, scale: 1.0, native: None },
-        DisplayInfo { key: r"\\.\DISPLAY2".into(), label: "Écran 2".into(), number: Some("2".into()), primary: false, pos_x: 1920.0, pos_y: 0.0, size_w: 2560.0, size_h: 1440.0, work_x: 1920.0, work_y: 0.0, work_w: 2560.0, work_h: 1392.0, scale: 1.25, native: None },
-        DisplayInfo { key: r"\\.\DISPLAY3".into(), label: "Écran 3".into(), number: Some("3".into()), primary: false, pos_x: -1600.0, pos_y: 0.0, size_w: 1600.0, size_h: 900.0, work_x: -1600.0, work_y: 0.0, work_w: 1600.0, work_h: 840.0, scale: 1.0, native: None },
+        DisplayInfo {
+            key: r"\\.\DISPLAY1".into(),
+            label: "Principal".into(),
+            number: None,
+            primary: true,
+            pos_x: 0.0,
+            pos_y: 0.0,
+            size_w: 1920.0,
+            size_h: 1080.0,
+            work_x: 0.0,
+            work_y: 0.0,
+            work_w: 1920.0,
+            work_h: 1032.0,
+            scale: 1.0,
+            native: None,
+        },
+        DisplayInfo {
+            key: r"\\.\DISPLAY2".into(),
+            label: "Écran 2".into(),
+            number: Some("2".into()),
+            primary: false,
+            pos_x: 1920.0,
+            pos_y: 0.0,
+            size_w: 2560.0,
+            size_h: 1440.0,
+            work_x: 1920.0,
+            work_y: 0.0,
+            work_w: 2560.0,
+            work_h: 1392.0,
+            scale: 1.25,
+            native: None,
+        },
+        DisplayInfo {
+            key: r"\\.\DISPLAY3".into(),
+            label: "Écran 3".into(),
+            number: Some("3".into()),
+            primary: false,
+            pos_x: -1600.0,
+            pos_y: 0.0,
+            size_w: 1600.0,
+            size_h: 900.0,
+            work_x: -1600.0,
+            work_y: 0.0,
+            work_w: 1600.0,
+            work_h: 840.0,
+            scale: 1.0,
+            native: None,
+        },
     ]
 }
 
@@ -200,7 +262,10 @@ fn scene_settings_english(s: &mut State) {
 }
 
 fn scene_error(s: &mut State) {
-    *s = loaded_state(None, Some("Clé API refusée (401) : vérifiez votre connexion OpenCode.".into()));
+    *s = loaded_state(
+        None,
+        Some("Clé API refusée (401) : vérifiez votre connexion OpenCode.".into()),
+    );
 }
 
 fn scene_critical(s: &mut State) {
@@ -248,7 +313,11 @@ pub fn log_info(message: &str) {
     let _ = std::fs::create_dir_all(&dir);
     let line = format!("{} {message}\n", Local::now().format("%Y-%m-%d %H:%M:%S"));
     use std::io::Write as _;
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("app.log")) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("app.log"))
+    {
         let _ = file.write_all(line.as_bytes());
     }
 }
@@ -262,7 +331,11 @@ fn log_error(message: &str) {
     let _ = std::fs::create_dir_all(&dir);
     let line = format!("{} {message}\n", Local::now().format("%Y-%m-%d %H:%M:%S"));
     use std::io::Write as _;
-    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("app.log")) {
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("app.log"))
+    {
         let _ = file.write_all(line.as_bytes());
     }
 }
@@ -306,7 +379,11 @@ fn build_menu(
                 (t(lang, "Semaine", "Week"), &usage.weekly),
                 (t(lang, "Mois", "Month"), &usage.monthly),
             ] {
-                let used = if meter.rate_limited() { 100 } else { meter.used() };
+                let used = if meter.rate_limited() {
+                    100
+                } else {
+                    meter.used()
+                };
                 let state = if meter.rate_limited() {
                     t(lang, "limite atteinte", "limit reached").to_string()
                 } else if lang == Lang::Fr {
@@ -324,27 +401,46 @@ fn build_menu(
                         )
                     })
                     .unwrap_or_default();
-                items.push(TrayItem::action("open", format!("{label} : {state}{reset}")));
+                items.push(TrayItem::action(
+                    "open",
+                    format!("{label} : {state}{reset}"),
+                ));
             }
         }
         None => items.push(
-            TrayItem::action("open", t(lang, "Aucune donnée pour l'instant", "No data yet"))
-                .enabled(false),
+            TrayItem::action(
+                "open",
+                t(lang, "Aucune donnée pour l'instant", "No data yet"),
+            )
+            .enabled(false),
         ),
     }
     items.push(TrayItem::Separator);
-    items.push(TrayItem::action("open", t(lang, "Ouvrir le panneau", "Open panel")));
-    items.push(TrayItem::action("refresh", t(lang, "Actualiser", "Refresh")));
+    items.push(TrayItem::action(
+        "open",
+        t(lang, "Ouvrir le panneau", "Open panel"),
+    ));
+    items.push(TrayItem::action(
+        "refresh",
+        t(lang, "Actualiser", "Refresh"),
+    ));
     items.push(TrayItem::Separator);
     if cfg!(not(target_os = "linux")) {
         items.push(TrayItem::submenu(
             t(lang, "Widget sur la barre des tâches", "Taskbar widget"),
             vec![
-                TrayItem::check("widget", t(lang, "Afficher le widget", "Show widget"), settings.taskbar_widget),
+                TrayItem::check(
+                    "widget",
+                    t(lang, "Afficher le widget", "Show widget"),
+                    settings.taskbar_widget,
+                ),
                 TrayItem::Separator,
                 TrayItem::action("widget:left", t(lang, "Déplacer à gauche", "Move left")),
                 TrayItem::action("widget:right", t(lang, "Déplacer à droite", "Move right")),
-                TrayItem::action("widget:reset", t(lang, "Position par défaut", "Reset position")),
+                TrayItem::action(
+                    "widget:reset",
+                    t(lang, "Position par défaut", "Reset position"),
+                ),
             ],
         ));
     }
@@ -367,8 +463,16 @@ fn build_menu(
                 t(lang, "Système", "System"),
                 settings.theme == ThemeMode::System,
             ),
-            TrayItem::check("theme:light", t(lang, "Clair", "Light"), settings.theme == ThemeMode::Light),
-            TrayItem::check("theme:dark", t(lang, "Sombre", "Dark"), settings.theme == ThemeMode::Dark),
+            TrayItem::check(
+                "theme:light",
+                t(lang, "Clair", "Light"),
+                settings.theme == ThemeMode::Light,
+            ),
+            TrayItem::check(
+                "theme:dark",
+                t(lang, "Sombre", "Dark"),
+                settings.theme == ThemeMode::Dark,
+            ),
         ],
     ));
     items.push(TrayItem::submenu(
@@ -384,7 +488,11 @@ fn build_menu(
     items.push(TrayItem::submenu(
         t(lang, "Fenêtres affichées", "Shown windows"),
         vec![
-            TrayItem::check("tray:rolling", t(lang, "Fenêtre 5 h", "5-hour window"), tray_flags[0]),
+            TrayItem::check(
+                "tray:rolling",
+                t(lang, "Fenêtre 5 h", "5-hour window"),
+                tray_flags[0],
+            ),
             TrayItem::check("tray:weekly", t(lang, "Semaine", "Week"), tray_flags[1]),
             TrayItem::check("tray:monthly", t(lang, "Mois", "Month"), tray_flags[2]),
         ],
@@ -395,17 +503,41 @@ fn build_menu(
             TrayItem::submenu(
                 "Horizontal",
                 vec![
-                    TrayItem::check("align-x:start", t(lang, "Gauche", "Left"), settings.align_x == AlignX::Start),
-                    TrayItem::check("align-x:center", "Centre", settings.align_x == AlignX::Center),
-                    TrayItem::check("align-x:end", t(lang, "Droite", "Right"), settings.align_x == AlignX::End),
+                    TrayItem::check(
+                        "align-x:start",
+                        t(lang, "Gauche", "Left"),
+                        settings.align_x == AlignX::Start,
+                    ),
+                    TrayItem::check(
+                        "align-x:center",
+                        "Centre",
+                        settings.align_x == AlignX::Center,
+                    ),
+                    TrayItem::check(
+                        "align-x:end",
+                        t(lang, "Droite", "Right"),
+                        settings.align_x == AlignX::End,
+                    ),
                 ],
             ),
             TrayItem::submenu(
                 t(lang, "Vertical", "Vertical"),
                 vec![
-                    TrayItem::check("align-y:top", t(lang, "Haut", "Top"), settings.align_y == AlignY::Top),
-                    TrayItem::check("align-y:center", "Centre", settings.align_y == AlignY::Center),
-                    TrayItem::check("align-y:bottom", t(lang, "Bas", "Bottom"), settings.align_y == AlignY::Bottom),
+                    TrayItem::check(
+                        "align-y:top",
+                        t(lang, "Haut", "Top"),
+                        settings.align_y == AlignY::Top,
+                    ),
+                    TrayItem::check(
+                        "align-y:center",
+                        "Centre",
+                        settings.align_y == AlignY::Center,
+                    ),
+                    TrayItem::check(
+                        "align-y:bottom",
+                        t(lang, "Bas", "Bottom"),
+                        settings.align_y == AlignY::Bottom,
+                    ),
                 ],
             ),
         ],
@@ -420,7 +552,11 @@ fn build_menu(
     let mut screen_items: Vec<TrayItem> = Vec::new();
     if displays.is_empty() {
         screen_items.push(
-            TrayItem::action("noop", t(lang, "Aucun écran détecté", "No display detected")).enabled(false),
+            TrayItem::action(
+                "noop",
+                t(lang, "Aucun écran détecté", "No display detected"),
+            )
+            .enabled(false),
         );
     } else {
         for display in displays {
@@ -448,7 +584,13 @@ fn build_menu(
 /// change) so checkmarks and the quota lines stay current.
 pub fn sync_menu(s: &mut State) {
     let lang = state_lang(s);
-    let menu = build_menu(s.usage.as_ref(), &s.settings, &s.displays, s.launch_at_login, lang);
+    let menu = build_menu(
+        s.usage.as_ref(),
+        &s.settings,
+        &s.displays,
+        s.launch_at_login,
+        lang,
+    );
     if let Some(slot) = &s.tray
         && let Ok(guard) = slot.lock()
         && let Some(tray) = guard.as_ref()
@@ -570,7 +712,9 @@ pub fn toggle_launch_at_login(s: &mut State) {
     let target = !s.launch_at_login.is_some_and(|status| status.is_enabled());
     if let Ok(status) = rune::login_item::set_enabled_with(
         target,
-        &rune::LoginItemOptions::new().app_id(APP_ID).display_name("OpenCode Go Quota"),
+        &rune::LoginItemOptions::new()
+            .app_id(APP_ID)
+            .display_name("OpenCode Go Quota"),
     ) {
         s.launch_at_login = Some(status);
     }
@@ -624,9 +768,12 @@ fn main() {
     #[cfg(all(windows, not(debug_assertions)))]
     attach_parent_console();
 
-    if applet::is_applet() {
-        applet::run();
-        return;
+    #[cfg(target_os = "linux")]
+    {
+        if applet::is_applet() {
+            applet::run();
+            return;
+        }
     }
 
     if std::env::args().any(|a| a == "--probe") {
@@ -669,7 +816,10 @@ fn main() {
     let widget_handle = if headless || cfg!(target_os = "linux") {
         None
     } else {
-        Some(anytaskbar::TaskbarWidget::install(&mut app, anytaskbar::TaskbarOptions::default()))
+        Some(anytaskbar::TaskbarWidget::install(
+            &mut app,
+            anytaskbar::TaskbarOptions::default(),
+        ))
     };
     {
         let handle_for_state = handle.clone();
@@ -743,7 +893,11 @@ fn main() {
     }
 }
 
-fn install_tray(handle: &AppHandle<State>, tray_slot: &Arc<Mutex<Option<Tray>>>, refresh: &std::sync::mpsc::Sender<()>) {
+fn install_tray(
+    handle: &AppHandle<State>,
+    tray_slot: &Arc<Mutex<Option<Tray>>>,
+    refresh: &std::sync::mpsc::Sender<()>,
+) {
     let app_for_cb = handle.clone();
     let slot_for_cb = tray_slot.clone();
     let refresh_for_cb = refresh.clone();
@@ -751,7 +905,10 @@ fn install_tray(handle: &AppHandle<State>, tray_slot: &Arc<Mutex<Option<Tray>>>,
     let initial_lang = i18n::resolve(initial_settings.language);
     let initial_menu = build_menu(None, &initial_settings, &[], None, initial_lang);
     let spec = TraySpec::new(APP_ID, "OpenCode Go", icon::idle_icon())
-        .tooltip(format!("OpenCode Go — {}", t(initial_lang, "chargement…", "loading…")))
+        .tooltip(format!(
+            "OpenCode Go — {}",
+            t(initial_lang, "chargement…", "loading…")
+        ))
         .menu(initial_menu);
     match Tray::new(spec, move |event| match event {
         TrayEvent::Activate { token } => {
@@ -779,19 +936,19 @@ fn install_tray(handle: &AppHandle<State>, tray_slot: &Arc<Mutex<Option<Tray>>>,
         TrayEvent::Menu(id) => {
             log_info(&format!("tray: Menu {id}"));
             match id.as_str() {
-            "open" => {
-                let _ = refresh_for_cb.send(());
-                app_for_cb.update(|s: &mut State, _: &mut Tx| open_panel(s));
-            }
-            "refresh" => {
-                let _ = refresh_for_cb.send(());
-            }
-            "quit" => app_for_cb.quit(),
-            "noop" => {}
-            other => {
-                let id = other.to_string();
-                app_for_cb.update(move |s: &mut State, _: &mut Tx| menu_action(s, &id));
-            }
+                "open" => {
+                    let _ = refresh_for_cb.send(());
+                    app_for_cb.update(|s: &mut State, _: &mut Tx| open_panel(s));
+                }
+                "refresh" => {
+                    let _ = refresh_for_cb.send(());
+                }
+                "quit" => app_for_cb.quit(),
+                "noop" => {}
+                other => {
+                    let id = other.to_string();
+                    app_for_cb.update(move |s: &mut State, _: &mut Tx| menu_action(s, &id));
+                }
             }
         }
         _ => {}
@@ -806,8 +963,11 @@ fn install_tray(handle: &AppHandle<State>, tray_slot: &Arc<Mutex<Option<Tray>>>,
 }
 
 fn display_infos(displays: &[rune::Display]) -> Vec<DisplayInfo> {
-    let mut infos: Vec<DisplayInfo> =
-        displays.iter().enumerate().map(|(i, d)| DisplayInfo::from_rune(d, i)).collect();
+    let mut infos: Vec<DisplayInfo> = displays
+        .iter()
+        .enumerate()
+        .map(|(i, d)| DisplayInfo::from_rune(d, i))
+        .collect();
     infos.sort_by_key(|d| (!d.primary, d.work_x as i64, d.work_y as i64));
     infos
 }
@@ -928,7 +1088,11 @@ pub(crate) fn make_widget_state(
             if !flags[i] {
                 continue;
             }
-            let used = if meter.rate_limited() { 100 } else { meter.used() };
+            let used = if meter.rate_limited() {
+                100
+            } else {
+                meter.used()
+            };
             let severity = Severity::for_percent(
                 used,
                 meter.rate_limited(),
@@ -965,7 +1129,13 @@ fn build_widget_state(s: &State) -> anytaskbar::WidgetState {
             handle.update(|s: &mut State, _: &mut Tx| open_panel_from_widget(s));
         }) as anytaskbar::OnPress
     });
-    make_widget_state(s.usage.as_ref(), s.error.as_deref(), &s.settings, lang, on_press)
+    make_widget_state(
+        s.usage.as_ref(),
+        s.error.as_deref(),
+        &s.settings,
+        lang,
+        on_press,
+    )
 }
 
 /// Moves, updates and shows/hides the taskbar widget from the current state.
@@ -980,7 +1150,11 @@ pub fn sync_widget(s: &State) {
         widget.hide();
         return;
     };
-    widget.present(&geometry(display), s.settings.widget_offset_x as f32, build_widget_state(s));
+    widget.present(
+        &geometry(display),
+        s.settings.widget_offset_x as f32,
+        build_widget_state(s),
+    );
 }
 
 /// Top-left corner of the panel when it opens from a click on the taskbar widget: just above the
@@ -1016,9 +1190,13 @@ pub fn panel_origin_at_widget(s: &State) -> Option<(i32, i32)> {
     let above = widget_top - gap - panel_h;
     let below = widget_top + widget_h + gap;
     let y = if widget_top + widget_h / 2.0 >= display.work_y + display.work_h / 2.0 {
-        above.max(work_top).min((work_bottom - panel_h).max(work_top))
+        above
+            .max(work_top)
+            .min((work_bottom - panel_h).max(work_top))
     } else {
-        below.min((work_bottom - panel_h).max(work_top)).max(work_top)
+        below
+            .min((work_bottom - panel_h).max(work_top))
+            .max(work_top)
     };
     Some((x.round() as i32, y.round() as i32))
 }
@@ -1092,7 +1270,11 @@ fn api_error(err: &FetchError, lang: Lang) -> String {
         }
         FetchError::Body(e) => format!(
             "{}{e}",
-            t(lang, "Lecture de la réponse échouée: ", "Reading the response failed: ")
+            t(
+                lang,
+                "Lecture de la réponse échouée: ",
+                "Reading the response failed: "
+            )
         ),
         FetchError::Refused => {
             t(lang, "clé API refusée (401)", "API key refused (401)").to_string()
@@ -1105,10 +1287,17 @@ fn api_error(err: &FetchError, lang: Lang) -> String {
         .to_string(),
         FetchError::UnexpectedStatus(code) => format!(
             "{} — HTTP {code}",
-            t(lang, "réponse inattendue du serveur", "unexpected response from the server")
+            t(
+                lang,
+                "réponse inattendue du serveur",
+                "unexpected response from the server"
+            )
         ),
         FetchError::BadJson(e) => {
-            format!("{}{e}", t(lang, "Réponse JSON invalide: ", "Invalid JSON response: "))
+            format!(
+                "{}{e}",
+                t(lang, "Réponse JSON invalide: ", "Invalid JSON response: ")
+            )
         }
     }
 }
@@ -1232,7 +1421,11 @@ fn plan_notifications(
     ];
     let mut out = Vec::new();
     for (key, label, meter) in meters {
-        let used = if meter.rate_limited() { 100 } else { meter.used() };
+        let used = if meter.rate_limited() {
+            100
+        } else {
+            meter.used()
+        };
         let level = if used >= settings.critical_at {
             settings.critical_at
         } else if used >= settings.warn_at {
@@ -1240,7 +1433,10 @@ fn plan_notifications(
         } else {
             0
         };
-        let resets_at = meter.resets_at().map(|d| d.to_rfc3339()).unwrap_or_default();
+        let resets_at = meter
+            .resets_at()
+            .map(|d| d.to_rfc3339())
+            .unwrap_or_default();
         if level == 0 {
             alerts.meters.remove(key);
             continue;
@@ -1252,7 +1448,9 @@ fn plan_notifications(
         if already {
             continue;
         }
-        alerts.meters.insert(key.to_string(), AlertMark { resets_at, level });
+        alerts
+            .meters
+            .insert(key.to_string(), AlertMark { resets_at, level });
         let title = if level >= settings.critical_at {
             if lang == Lang::Fr {
                 format!("OpenCode Go : quota {label} presque épuisé")
@@ -1286,9 +1484,15 @@ fn plan_notifications(
 }
 
 fn set_login_cli(on: bool) {
-    let options = rune::LoginItemOptions::new().app_id(APP_ID).display_name("OpenCode Go Quota");
+    let options = rune::LoginItemOptions::new()
+        .app_id(APP_ID)
+        .display_name("OpenCode Go Quota");
     match rune::login_item::set_enabled_with(on, &options) {
-        Ok(status) => println!("Lancement au démarrage : {:?} (actif : {})", status, status.is_enabled()),
+        Ok(status) => println!(
+            "Lancement au démarrage : {:?} (actif : {})",
+            status,
+            status.is_enabled()
+        ),
         Err(err) => {
             println!("Échec : {err}");
             std::process::exit(1);
@@ -1337,7 +1541,11 @@ fn check_cli() {
                     );
                 }
                 Err(err) => {
-                    println!("{}: {}", t(lang, "Erreur API", "API error"), api_error(&err, lang));
+                    println!(
+                        "{}: {}",
+                        t(lang, "Erreur API", "API error"),
+                        api_error(&err, lang)
+                    );
                     std::process::exit(1);
                 }
             }
@@ -1414,7 +1622,10 @@ mod tests {
         s.settings.screen = Some(r"\\.\DISPLAY2".into());
         s.settings.align_x = AlignX::Start;
         s.settings.align_y = AlignY::Bottom;
-        assert_eq!(panel_origin(&s), (1920 + 10, (1392.0_f64 - 652.0 * 1.25 - 10.0).round() as i32));
+        assert_eq!(
+            panel_origin(&s),
+            (1920 + 10, (1392.0_f64 - 652.0 * 1.25 - 10.0).round() as i32)
+        );
 
         // A saved screen that was unplugged falls back to the primary display.
         s.settings.screen = Some(r"\\.\DISPLAY9".into());
@@ -1454,16 +1665,39 @@ mod tests {
         let mut rt = Runtime::new(state, view::view, PANEL_SIZE, Env::new(true, 2.0));
         rt.frame(0.0);
         for key in [
-            "theme-0", "theme-1", "theme-2", "opacity-0", "opacity-1", "opacity-2", "opacity-3",
-            "align-x-0", "align-x-1", "align-x-2", "align-y-0", "align-y-1", "align-y-2",
-            "screen-0", "screen-1", "screen-2", "settings-back",
-            "tray-rolling-toggle", "tray-weekly-toggle", "tray-monthly-toggle",
-            "taskbar-widget-toggle", "widget-offset-left", "widget-offset-right",
-            "language-0", "language-1", "language-2",
+            "theme-0",
+            "theme-1",
+            "theme-2",
+            "opacity-0",
+            "opacity-1",
+            "opacity-2",
+            "opacity-3",
+            "align-x-0",
+            "align-x-1",
+            "align-x-2",
+            "align-y-0",
+            "align-y-1",
+            "align-y-2",
+            "screen-0",
+            "screen-1",
+            "screen-2",
+            "settings-back",
+            "tray-rolling-toggle",
+            "tray-weekly-toggle",
+            "tray-monthly-toggle",
+            "taskbar-widget-toggle",
+            "widget-offset-left",
+            "widget-offset-right",
+            "language-0",
+            "language-1",
+            "language-2",
         ] {
             assert!(rt.find(key).is_some(), "missing {key}");
         }
-        assert!(rt.find("rolling").is_none(), "settings page replaces the quota cards");
+        assert!(
+            rt.find("rolling").is_none(),
+            "settings page replaces the quota cards"
+        );
     }
 
     #[test]
@@ -1476,7 +1710,10 @@ mod tests {
             screen: Some(r"\\.\DISPLAY2".into()),
             ..Settings::default()
         };
-        let settings = Settings { language: Language::En, ..settings };
+        let settings = Settings {
+            language: Language::En,
+            ..settings
+        };
         let text = serde_json::to_string(&settings).unwrap();
         let back: Settings = serde_json::from_str(&text).unwrap();
         assert_eq!(back.theme, ThemeMode::Dark);
@@ -1507,7 +1744,9 @@ mod tests {
                 {
                     return Some(item);
                 }
-                TrayItem::Submenu { items: children, .. } => {
+                TrayItem::Submenu {
+                    items: children, ..
+                } => {
                     if let Some(found) = find_item(children, id) {
                         return Some(found);
                     }
@@ -1535,10 +1774,19 @@ mod tests {
         };
         let usage = demo_usage();
         let displays = fake_displays();
-        let menu = build_menu(Some(&usage), &settings, &displays, Some(rune::LoginItemStatus::Enabled), Lang::Fr);
+        let menu = build_menu(
+            Some(&usage),
+            &settings,
+            &displays,
+            Some(rune::LoginItemStatus::Enabled),
+            Lang::Fr,
+        );
 
         // The three quota lines come first, then the actions.
-        for (i, expected) in ["reste 69 %", "reste 42 %", "reste 37 %"].iter().enumerate() {
+        for (i, expected) in ["reste 69 %", "reste 42 %", "reste 37 %"]
+            .iter()
+            .enumerate()
+        {
             let TrayItem::Action { label, enabled, .. } = &menu[i] else {
                 panic!("entry {i} should be an action");
             };
@@ -1547,9 +1795,18 @@ mod tests {
         }
         assert!(matches!(&menu[1], TrayItem::Action { label, .. } if label.contains("Semaine")));
 
-        assert!(matches!(find_item(&menu, "open"), Some(TrayItem::Action { .. })));
-        assert!(matches!(find_item(&menu, "refresh"), Some(TrayItem::Action { .. })));
-        assert!(matches!(find_item(&menu, "quit"), Some(TrayItem::Action { .. })));
+        assert!(matches!(
+            find_item(&menu, "open"),
+            Some(TrayItem::Action { .. })
+        ));
+        assert!(matches!(
+            find_item(&menu, "refresh"),
+            Some(TrayItem::Action { .. })
+        ));
+        assert!(matches!(
+            find_item(&menu, "quit"),
+            Some(TrayItem::Action { .. })
+        ));
 
         assert!(!is_checked(find_item(&menu, "alerts").unwrap()));
         assert!(is_checked(find_item(&menu, "login").unwrap()));
@@ -1565,8 +1822,12 @@ mod tests {
         assert!(!is_checked(find_item(&menu, "align-x:end").unwrap()));
         assert!(is_checked(find_item(&menu, "align-y:top").unwrap()));
 
-        assert!(is_checked(find_item(&menu, r"screen:\\.\DISPLAY2").unwrap()));
-        assert!(!is_checked(find_item(&menu, r"screen:\\.\DISPLAY1").unwrap()));
+        assert!(is_checked(
+            find_item(&menu, r"screen:\\.\DISPLAY2").unwrap()
+        ));
+        assert!(!is_checked(
+            find_item(&menu, r"screen:\\.\DISPLAY1").unwrap()
+        ));
 
         // "Afficher dans l'icône" checkboxes follow the tray flags.
         assert!(is_checked(find_item(&menu, "tray:rolling").unwrap()));
@@ -1620,7 +1881,10 @@ mod tests {
     #[test]
     fn widget_shows_selected_windows_and_colors() {
         let mut s = loaded_state(Some(demo_usage()), None);
-        s.settings = Settings { language: Language::Fr, ..Settings::default() };
+        s.settings = Settings {
+            language: Language::Fr,
+            ..Settings::default()
+        };
         s.error = None;
         let state = build_widget_state(&s);
         let badges: Vec<&str> = state.entries.iter().map(|e| e.badge.as_str()).collect();
@@ -1639,7 +1903,10 @@ mod tests {
         let mut limited = demo_usage();
         limited.weekly.status = "rate-limited".into();
         let mut s2 = loaded_state(Some(limited), None);
-        s2.settings = Settings { language: Language::Fr, ..Settings::default() };
+        s2.settings = Settings {
+            language: Language::Fr,
+            ..Settings::default()
+        };
         s2.error = None;
         let state = build_widget_state(&s2);
         let weekly = state.entries.iter().find(|e| e.badge == "S").unwrap();
@@ -1648,17 +1915,35 @@ mod tests {
 
         // Error and loading states show a placeholder instead of stale numbers.
         let mut err = loaded_state(None, Some("401".into()));
-        err.settings = Settings { language: Language::Fr, ..Settings::default() };
-        assert_eq!(build_widget_state(&err).placeholder.as_deref(), Some("indisponible"));
+        err.settings = Settings {
+            language: Language::Fr,
+            ..Settings::default()
+        };
+        assert_eq!(
+            build_widget_state(&err).placeholder.as_deref(),
+            Some("indisponible")
+        );
         let mut loading = loaded_state(None, None);
-        loading.settings = Settings { language: Language::Fr, ..Settings::default() };
-        assert_eq!(build_widget_state(&loading).placeholder.as_deref(), Some("chargement…"));
+        loading.settings = Settings {
+            language: Language::Fr,
+            ..Settings::default()
+        };
+        assert_eq!(
+            build_widget_state(&loading).placeholder.as_deref(),
+            Some("chargement…")
+        );
         // English follows the language setting: W badge and English placeholders.
         loading.settings.language = Language::En;
-        assert_eq!(build_widget_state(&loading).placeholder.as_deref(), Some("loading…"));
+        assert_eq!(
+            build_widget_state(&loading).placeholder.as_deref(),
+            Some("loading…")
+        );
         let mut en = loaded_state(Some(demo_usage()), None);
         en.error = None;
-        en.settings = Settings { language: Language::En, ..Settings::default() };
+        en.settings = Settings {
+            language: Language::En,
+            ..Settings::default()
+        };
         let state = build_widget_state(&en);
         let badges: Vec<&str> = state.entries.iter().map(|e| e.badge.as_str()).collect();
         assert_eq!(badges, vec!["5H", "W", "M"]);
@@ -1667,7 +1952,9 @@ mod tests {
     #[test]
     fn tray_menu_without_usage_shows_placeholder() {
         let menu = build_menu(None, &Settings::default(), &[], None, Lang::Fr);
-        assert!(matches!(&menu[0], TrayItem::Action { enabled: false, label, .. } if label.contains("Aucune donnée")));
+        assert!(
+            matches!(&menu[0], TrayItem::Action { enabled: false, label, .. } if label.contains("Aucune donnée"))
+        );
         assert!(is_checked(find_item(&menu, "alerts").unwrap()));
         assert!(!is_checked(find_item(&menu, "login").unwrap()));
         assert!(is_checked(find_item(&menu, "theme:system").unwrap()));
@@ -1686,9 +1973,18 @@ mod tests {
         assert_eq!(s.settings.widget_offset_x, 0);
         if cfg!(not(target_os = "linux")) {
             let menu = build_menu(Some(&demo_usage()), &s.settings, &[], None, Lang::Fr);
-            assert!(matches!(find_item(&menu, "widget:left"), Some(TrayItem::Action { .. })));
-            assert!(matches!(find_item(&menu, "widget:right"), Some(TrayItem::Action { .. })));
-            assert!(matches!(find_item(&menu, "widget:reset"), Some(TrayItem::Action { .. })));
+            assert!(matches!(
+                find_item(&menu, "widget:left"),
+                Some(TrayItem::Action { .. })
+            ));
+            assert!(matches!(
+                find_item(&menu, "widget:right"),
+                Some(TrayItem::Action { .. })
+            ));
+            assert!(matches!(
+                find_item(&menu, "widget:reset"),
+                Some(TrayItem::Action { .. })
+            ));
         }
     }
 
@@ -1704,15 +2000,32 @@ mod tests {
     #[test]
     fn countdown_formats_durations() {
         let now = Utc::now();
-        assert_eq!(view::until_text(now + chrono::Duration::seconds(30), Lang::Fr), "1 min");
-        assert_eq!(view::until_text(now + chrono::Duration::seconds(3 * 3600 + 5 * 60), Lang::Fr), "3 h 05 min");
-        assert_eq!(view::until_text(now + chrono::Duration::seconds(2 * 86_400 + 3600), Lang::Fr), "2 j 1 h");
-        assert_eq!(view::until_text(now - chrono::Duration::seconds(10), Lang::Fr), "maintenant");
+        assert_eq!(
+            view::until_text(now + chrono::Duration::seconds(30), Lang::Fr),
+            "1 min"
+        );
+        assert_eq!(
+            view::until_text(now + chrono::Duration::seconds(3 * 3600 + 5 * 60), Lang::Fr),
+            "3 h 05 min"
+        );
+        assert_eq!(
+            view::until_text(now + chrono::Duration::seconds(2 * 86_400 + 3600), Lang::Fr),
+            "2 j 1 h"
+        );
+        assert_eq!(
+            view::until_text(now - chrono::Duration::seconds(10), Lang::Fr),
+            "maintenant"
+        );
     }
 
     #[test]
     fn alerts_fire_once_per_threshold_and_reset() {
-        let settings = Settings { alerts_enabled: true, warn_at: 80, critical_at: 95, ..Settings::default() };
+        let settings = Settings {
+            alerts_enabled: true,
+            warn_at: 80,
+            critical_at: 95,
+            ..Settings::default()
+        };
         let mut alerts = AlertState::default();
         let mut usage = demo_usage();
         usage.rolling.percent = 50;
@@ -1721,7 +2034,10 @@ mod tests {
         usage.rolling.percent = 82;
         let first = plan_notifications(&usage, &settings, &mut alerts, Lang::Fr);
         assert_eq!(first.len(), 1);
-        assert!(plan_notifications(&usage, &settings, &mut alerts, Lang::Fr).is_empty(), "no repeat");
+        assert!(
+            plan_notifications(&usage, &settings, &mut alerts, Lang::Fr).is_empty(),
+            "no repeat"
+        );
 
         usage.rolling.percent = 96;
         let crit = plan_notifications(&usage, &settings, &mut alerts, Lang::Fr);
@@ -1730,7 +2046,11 @@ mod tests {
 
         usage.rolling.resets_at = "2026-12-21T19:10:05.000Z".into();
         usage.rolling.percent = 82;
-        assert_eq!(plan_notifications(&usage, &settings, &mut alerts, Lang::Fr).len(), 1, "new window alerts again");
+        assert_eq!(
+            plan_notifications(&usage, &settings, &mut alerts, Lang::Fr).len(),
+            1,
+            "new window alerts again"
+        );
 
         usage.rolling.percent = 10;
         assert!(plan_notifications(&usage, &settings, &mut alerts, Lang::Fr).is_empty());
@@ -1743,5 +2063,4 @@ mod tests {
         assert_eq!(Severity::for_percent(80, false, 80, 95), Severity::Warn);
         assert_eq!(Severity::for_percent(95, false, 80, 95), Severity::Critical);
     }
-
 }
