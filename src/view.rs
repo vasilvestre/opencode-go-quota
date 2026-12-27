@@ -62,8 +62,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                             s.show_settings = false;
                         },
                     ))
-                    .child(tiny_button("close", "✕", false, &t, dark, |_s: &mut State, tx: &mut rune::Tx| {
-                        tx.close_window();
+                    .child(tiny_button("close", "✕", false, &t, dark, |s: &mut State, tx: &mut rune::Tx| {
+                        crate::close_panel(s, tx);
                     })),
             )
     } else {
@@ -101,8 +101,8 @@ pub fn view(s: &State, cx: &mut Cx<State>) -> El {
                             request_refresh(s);
                         },
                     ))
-                    .child(tiny_button("close", "✕", false, &t, dark, |_s: &mut State, tx: &mut rune::Tx| {
-                        tx.close_window();
+                    .child(tiny_button("close", "✕", false, &t, dark, |s: &mut State, tx: &mut rune::Tx| {
+                        crate::close_panel(s, tx);
                     })),
             )
     };
